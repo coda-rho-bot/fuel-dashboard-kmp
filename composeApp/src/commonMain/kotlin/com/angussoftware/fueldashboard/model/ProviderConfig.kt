@@ -13,7 +13,12 @@ enum class ProviderCategory(val label: String) {
     AGENT_BACKEND("Agent Backend"),
 }
 
-enum class ProviderKind(val displayName: String, val category: ProviderCategory) {
+enum class ProviderKind(
+    val displayName: String,
+    val category: ProviderCategory,
+    /** True when the provider reads credentials from the desktop filesystem. */
+    val desktopOnly: Boolean = false,
+) {
     ZAI("z.ai", ProviderCategory.LLM_PROVIDER),
     LETTA_CLOUD("Letta Cloud", ProviderCategory.LLM_PROVIDER),
     OPENAI("OpenAI", ProviderCategory.LLM_PROVIDER),
@@ -27,7 +32,8 @@ enum class ProviderKind(val displayName: String, val category: ProviderCategory)
     QWEN("Qwen (DashScope)", ProviderCategory.LLM_PROVIDER),
     TOGETHER("Together AI", ProviderCategory.LLM_PROVIDER),
     JUNIE("Junie", ProviderCategory.LLM_PROVIDER),
-    CLAUDE_CODE("Claude Code (plan)", ProviderCategory.LLM_PROVIDER),
+    CLAUDE_CODE("Claude Code (plan)", ProviderCategory.LLM_PROVIDER, desktopOnly = true),
+    CODEX("Codex (ChatGPT plan)", ProviderCategory.LLM_PROVIDER, desktopOnly = true),
     CONNECTED_API("Remote Dashboard", ProviderCategory.AGENT_BACKEND),
 }
 
@@ -127,6 +133,12 @@ data class ProviderConfig(
      * Desktop only; mobile has no access to these files either way.
      */
     val claudeConfigDir: String = "",
+    /**
+     * Which Codex configuration directory this provider reads, for
+     * [ProviderKind.CODEX] only. Blank means the default `~/.codex`.
+     * Desktop only; the directory is never accepted from settings sync.
+     */
+    val codexConfigDir: String = "",
 ) {
     /**
      * Resolved display name: custom name > provider's default.
@@ -152,6 +164,7 @@ data class ProviderConfig(
         ProviderKind.TOGETHER -> serverUrl.ifBlank { "https://api.together.xyz" }
         ProviderKind.JUNIE -> ""
         ProviderKind.CLAUDE_CODE -> serverUrl.ifBlank { "https://api.anthropic.com" }
+        ProviderKind.CODEX -> serverUrl.ifBlank { "https://chatgpt.com" }
         ProviderKind.CONNECTED_API -> serverUrl.ifBlank { "http://127.0.0.1:8322" }
     }
 
@@ -169,6 +182,9 @@ data class ProviderConfig(
             // account at ~/.claude, which is what a single-subscription
             // install has always used.
             ProviderKind.CLAUDE_CODE -> true
+            // Authenticates with the Codex CLI's local auth.json; no API key
+            // or refresh-token operation belongs to this provider.
+            ProviderKind.CODEX -> true
             else -> apiKey.isNotBlank()
         }
 }

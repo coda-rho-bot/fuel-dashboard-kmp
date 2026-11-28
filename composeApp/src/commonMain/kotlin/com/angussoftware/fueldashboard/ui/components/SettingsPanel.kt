@@ -1031,6 +1031,7 @@ internal fun ProviderConfigRow(
     }
     var localActivateCommand by remember(config.id, isEditing) { mutableStateOf(config.activateCommand) }
     var localClaudeConfigDir by remember(config.id, isEditing) { mutableStateOf(config.claudeConfigDir) }
+    var localCodexConfigDir by remember(config.id, isEditing) { mutableStateOf(config.codexConfigDir) }
     var localSwapAwayBelowPct by remember(config.id, isEditing) {
         mutableStateOf(config.swapAwayBelowPct.takeIf { it > 0 }?.toString().orEmpty())
     }
@@ -1067,6 +1068,7 @@ internal fun ProviderConfigRow(
                         ProviderKind.TOGETHER -> Icons.Default.Api
                         ProviderKind.JUNIE -> Icons.Default.Api
                         ProviderKind.CLAUDE_CODE -> Icons.Default.Cloud
+                        ProviderKind.CODEX -> Icons.Default.Cloud
                         ProviderKind.CONNECTED_API -> Icons.Default.Hub
                     },
                     contentDescription = null,
@@ -1179,7 +1181,7 @@ internal fun ProviderConfigRow(
                 )
                 Spacer(Modifier.height(4.dp))
 
-                if (config.kind != ProviderKind.JUNIE) {
+                if (config.kind != ProviderKind.JUNIE && config.kind != ProviderKind.CODEX) {
                     // API key
                     OutlinedTextField(
                         value = localKey,
@@ -1224,7 +1226,7 @@ internal fun ProviderConfigRow(
                     Spacer(Modifier.height(4.dp))
                 }
 
-                if (config.kind != ProviderKind.JUNIE) {
+                if (config.kind != ProviderKind.JUNIE && config.kind != ProviderKind.CODEX) {
                     // Server URL (optional override)
                     OutlinedTextField(
                     value = localUrl,
@@ -1302,6 +1304,36 @@ internal fun ProviderConfigRow(
                         placeholder = {
                             Text(
                                 "~/.claude",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (config.kind == ProviderKind.CODEX) {
+                    OutlinedTextField(
+                        value = localCodexConfigDir,
+                        onValueChange = { localCodexConfigDir = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Codex config dir (optional)")
+                                if (showHelp) {
+                                    Spacer(Modifier.width(4.dp))
+                                    HelpIcon(
+                                        "The directory containing Codex auth.json. Leave blank for " +
+                                            "the default ~/.codex. This app never writes or refreshes " +
+                                            "the credentials file.",
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        placeholder = {
+                            Text(
+                                "~/.codex",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1392,6 +1424,7 @@ internal fun ProviderConfigRow(
                         localPollInterval = config.pollIntervalSeconds.toString()
                         localActivateCommand = config.activateCommand
                         localClaudeConfigDir = config.claudeConfigDir
+                        localCodexConfigDir = config.codexConfigDir
                         localSwapAwayBelowPct = config.swapAwayBelowPct.takeIf { it > 0 }?.toString().orEmpty()
                         isEditing = false
                     }) {
@@ -1406,6 +1439,7 @@ internal fun ProviderConfigRow(
                             pollIntervalSeconds = localPollInterval.toIntOrNull()?.coerceAtLeast(15) ?: 60,
                             activateCommand = localActivateCommand.trim(),
                             claudeConfigDir = localClaudeConfigDir.trim(),
+                            codexConfigDir = localCodexConfigDir.trim(),
                             // Independent of each other now: the threshold says
                             // when to leave THIS provider, while the command says
                             // how to arrive at it. A threshold on a provider with
@@ -1511,7 +1545,9 @@ private fun AddProviderDialog(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
                         // Items in this category
-                        ProviderKind.entries.filter { it.category == category }.forEach { kind ->
+                        ProviderKind.entries
+                            .filter { it.category == category && (!it.desktopOnly || isDesktopPlatform) }
+                            .forEach { kind ->
                             DropdownMenuItem(
                                 text = { Text(kind.displayName, style = MaterialTheme.typography.bodyMedium) },
                                 onClick = {
@@ -1550,7 +1586,7 @@ private fun AddProviderDialog(
             // file, and because it does not expire on the timescale of a poll it
             // keeps an idle account's gauge alive. The label says optional so the
             // field cannot be mistaken for a required one.
-            if (selectedKind != ProviderKind.JUNIE) {
+            if (selectedKind != ProviderKind.JUNIE && selectedKind != ProviderKind.CODEX) {
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
@@ -1602,7 +1638,8 @@ private fun AddProviderDialog(
             // so there is no key page to send anyone to.
             if (selectedKind != ProviderKind.JUNIE &&
                 selectedKind != ProviderKind.CONNECTED_API &&
-                selectedKind != ProviderKind.CLAUDE_CODE
+                selectedKind != ProviderKind.CLAUDE_CODE &&
+                selectedKind != ProviderKind.CODEX
             ) {
                 val uriHandler = LocalUriHandler.current
                 val keyPage = when (selectedKind) {
@@ -1672,9 +1709,10 @@ private fun AddProviderDialog(
                 ProviderKind.TOGETHER -> "https://api.together.xyz"
                 ProviderKind.JUNIE -> ""
                 ProviderKind.CLAUDE_CODE -> "https://api.anthropic.com"
+                ProviderKind.CODEX -> "https://chatgpt.com"
                 ProviderKind.CONNECTED_API -> "http://127.0.0.1:8322"
             }
-            if (selectedKind != ProviderKind.JUNIE) {
+            if (selectedKind != ProviderKind.JUNIE && selectedKind != ProviderKind.CODEX) {
                 OutlinedTextField(
                 value = serverUrl,
                 onValueChange = { serverUrl = it },
@@ -1715,7 +1753,11 @@ private fun AddProviderDialog(
                 }
             } else {
                 Text(
-                    text = "Requires Junie CLI installed (junie or junie-auth in PATH) and ~/.junie/auth present. The balance checker script is bundled with this app (needs python3 + pexpect). Each check costs ~$0.05-0.20.",
+                    text = if (selectedKind == ProviderKind.CODEX) {
+                        "Desktop only. Sign in with `codex login`; this app reads ~/.codex/auth.json without refreshing tokens."
+                    } else {
+                        "Requires Junie CLI installed (junie or junie-auth in PATH) and ~/.junie/auth present. The balance checker script is bundled with this app (needs python3 + pexpect). Each check costs ~$0.05-0.20."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1758,6 +1800,7 @@ private fun AddProviderDialog(
                         ProviderKind.CONNECTED_API -> serverUrl.isNotBlank()
                         ProviderKind.JUNIE -> true
                         ProviderKind.CLAUDE_CODE -> true
+                        ProviderKind.CODEX -> true
                         else -> apiKey.isNotBlank()
                     },
                 ) {

@@ -100,7 +100,12 @@ data class SettingsSyncData(
             // path also names this user's home. The receiver strips both too —
             // this is the belt to that braces.
             providers = settings.providers.map {
-                it.copy(activateCommand = "", swapAwayBelowPct = 0, claudeConfigDir = "")
+                it.copy(
+                    activateCommand = "",
+                    swapAwayBelowPct = 0,
+                    claudeConfigDir = "",
+                    codexConfigDir = "",
+                )
             },
             themeMode = themeController.themeMode.name,
             lightColorTheme = themeController.lightColorTheme.name,

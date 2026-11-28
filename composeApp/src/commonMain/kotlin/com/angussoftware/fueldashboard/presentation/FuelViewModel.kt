@@ -36,6 +36,7 @@ import com.angussoftware.fueldashboard.engine.SwitchCommandTrigger
 import com.angussoftware.fueldashboard.engine.runSwitchCommand
 import com.angussoftware.fueldashboard.engine.switchCommandsSupported
 import com.angussoftware.fueldashboard.network.ClaudeCodeSubscriptionAdapter
+import com.angussoftware.fueldashboard.network.CodexPlanAdapter
 import com.angussoftware.fueldashboard.network.ConnectedApiProviderAdapter
 import com.angussoftware.fueldashboard.network.DeepSeekProviderAdapter
 import com.angussoftware.fueldashboard.network.GeminiProviderAdapter
@@ -1140,8 +1141,11 @@ class FuelViewModel(
                     activateCommand = "",
                     swapAwayBelowPct = 0,
                     apiKey = if (SecretRef.isReference(p.apiKey)) "" else p.apiKey,
-                    serverUrl = if (p.kind == com.angussoftware.fueldashboard.model.ProviderKind.CLAUDE_CODE) "" else p.serverUrl,
+                    serverUrl = if (p.kind == com.angussoftware.fueldashboard.model.ProviderKind.CLAUDE_CODE ||
+                        p.kind == com.angussoftware.fueldashboard.model.ProviderKind.CODEX
+                    ) "" else p.serverUrl,
                     claudeConfigDir = "",
+                    codexConfigDir = "",
                 )
                 if (hasServer && safe.kind != com.angussoftware.fueldashboard.model.ProviderKind.CONNECTED_API) {
                     safe.copy(dormant = true)
@@ -1250,6 +1254,17 @@ class FuelViewModel(
     }
 
     private fun createAdapter(config: ProviderConfig): ProviderAdapter? {
+        if (config.kind == ProviderKind.CODEX) {
+            // Codex owns this OAuth session. Do not resolve an API-key field or
+            // touch refresh_token; only the adapter's per-poll auth reader may
+            // read the current access token from auth.json.
+            secretResolutionErrors.remove(config.id)
+            return CodexPlanAdapter(
+                providerId = config.id,
+                customDisplayName = config.resolvedDisplayName(),
+                configDir = config.codexConfigDir.trim().ifBlank { null },
+            )
+        }
         // Resolved once per activation, never stored. For a pasted key this is
         // the string itself — no I/O, no process, nothing changes.
         val ref = SecretRef.parse(config.apiKey)
@@ -1363,6 +1378,7 @@ class FuelViewModel(
                 // become the token itself by here.
                 suppliedToken = resolvedKey.ifBlank { null },
             )
+            ProviderKind.CODEX -> error("CODEX is created before secret resolution")
             ProviderKind.CONNECTED_API -> ConnectedApiProviderAdapter(
                 providerId = config.id,
                 baseUrl = config.resolvedServerUrl(),
@@ -1581,7 +1597,7 @@ class FuelViewModel(
      * window. Manual Refresh is unaffected; this only bounds the timer.
      */
     internal fun minPollIntervalSec(kind: ProviderKind): Int = when (kind) {
-        ProviderKind.CLAUDE_CODE -> 300
+        ProviderKind.CLAUDE_CODE, ProviderKind.CODEX -> 300
         else -> 15
     }
 

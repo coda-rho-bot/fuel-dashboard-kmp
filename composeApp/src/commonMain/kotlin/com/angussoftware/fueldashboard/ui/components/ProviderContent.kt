@@ -95,7 +95,7 @@ fun ProviderContent(
     combinedPlanGauge: Boolean = true,
 ) {
     val useCombinedGauge = combinedPlanGauge &&
-        config.kind == ProviderKind.CLAUDE_CODE &&
+        (config.kind == ProviderKind.CLAUDE_CODE || config.kind == ProviderKind.CODEX) &&
         report != null && limitingWindowOf(report) != null
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -180,6 +180,15 @@ fun ProviderContent(
         if (loginStatus != null) {
             Spacer(Modifier.height(4.dp))
             ClaudeLoginStatus(loginStatus)
+        }
+
+        if (config.kind == ProviderKind.CODEX && report?.available != true) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Sign in with `codex login` to show ChatGPT plan usage.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         if (error != null) {
@@ -417,6 +426,9 @@ private fun providerLinks(kind: ProviderKind): List<ProviderLink> = when (kind) 
     ProviderKind.CLAUDE_CODE -> listOf(
         ProviderLink("Plan usage & limits", "https://claude.ai/settings/usage", Icons.Default.DataUsage),
         ProviderLink("Manage subscription", "https://claude.ai/settings/billing", Icons.Default.CardMembership),
+    )
+    ProviderKind.CODEX -> listOf(
+        ProviderLink("ChatGPT plan", "https://chatgpt.com/", Icons.Default.CardMembership),
     )
     ProviderKind.GEMINI, ProviderKind.JUNIE, ProviderKind.CONNECTED_API -> emptyList()
 }
