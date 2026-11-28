@@ -222,4 +222,24 @@ class FuelStatusModelTest {
         assertTrue(body.startsWith("z.ai 40% · 2h 1"), body) // 2h 15m ± minute boundary
     }
 
+
+    @Test
+    fun hudLeadsWithTheShorterWindowForTwoWindowPlans() {
+        val state = DashboardState(
+            providerReports = mapOf(
+                "codex" to report("codex", "Codex (ChatGPT plan)", remainingPct = 36, resetsAt = 1_000L).copy(
+                    windows = listOf(
+                        ReportWindow(name = "Weekly", remainingPct = 36, resetsAt = 1_000L, windowHours = 168.0),
+                        ReportWindow(name = "5-hour", remainingPct = 93, resetsAt = 500L, windowHours = 5.0),
+                    ),
+                ),
+            ),
+        )
+        val model = FuelStatusModel.from(state)
+
+        val codex = model.quotaLines.single()
+        assertEquals(93, codex.remainingPct)
+        assertEquals(500L, codex.resetsAt)
+        assertEquals(5.0, codex.windowHours)
+    }
 }

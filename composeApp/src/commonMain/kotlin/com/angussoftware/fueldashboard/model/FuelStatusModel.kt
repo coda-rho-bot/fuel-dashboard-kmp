@@ -95,12 +95,20 @@ data class FuelStatusModel(
             val quotaLines = reports
                 .filter { it.remainingPct != null }
                 .map { r ->
+                    // Two-window plan providers (Codex, Claude Code): the HUD
+                    // and notification lead with the SHORTER window — the
+                    // near-term cadence, matching how single-window providers
+                    // read. The most-used window stays on the dashboard card,
+                    // which shows both rows.
+                    val shortWindow = r.windows
+                        .filter { it.windowHours > 0.0 }
+                        .minByOrNull { it.windowHours }
                     QuotaLine(
                         name = r.displayName,
-                        remainingPct = r.remainingPct,
-                        resetsAt = r.resetsAt,
+                        remainingPct = shortWindow?.remainingPct ?: r.remainingPct,
+                        resetsAt = shortWindow?.resetsAt ?: r.resetsAt,
                         available = r.available,
-                        windowHours = r.windowHours,
+                        windowHours = shortWindow?.windowHours ?: r.windowHours,
                     )
                 }
 
