@@ -94,8 +94,11 @@ fun ProviderContent(
     /** See [com.angussoftware.fueldashboard.presentation.DashboardState.combinedPlanGauge]. */
     combinedPlanGauge: Boolean = true,
 ) {
+    // Combined gauge is a CLAUDE_CODE-specific convention. Codex renders the
+    // same two-window rows (5-hour + Weekly) every other WINDOW_CREDIT
+    // provider uses, so its card matches the fleet's gauge format.
     val useCombinedGauge = combinedPlanGauge &&
-        (config.kind == ProviderKind.CLAUDE_CODE || config.kind == ProviderKind.CODEX) &&
+        config.kind == ProviderKind.CLAUDE_CODE &&
         report != null && limitingWindowOf(report) != null
 
     Column(modifier = Modifier.fillMaxWidth()) {
