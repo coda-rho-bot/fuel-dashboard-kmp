@@ -46,10 +46,20 @@ class CodexPlanAdapterTest {
     }
 
     @Test
+    fun nestedTokensLayoutParsesLikeCurrentCodex() {
+        val auth = parseCodexAuth(nestedTokensAuthFixture)
+
+        assertEquals("chatgpt", auth?.authMode)
+        assertEquals("nested-access", auth?.accessToken)
+        assertEquals("nested-account", auth?.accountId)
+    }
+
+    @Test
     fun malformedJsonIsCleanNoData() {
         assertNull(parseCodexUsage("{ definitely not json"))
         assertNull(parseCodexUsage(missingRequiredFieldFixture))
         assertNull(parseCodexAuth("{\"auth_mode\":\"chatgpt\"}"))
+        assertNull(parseCodexAuth("{\"auth_mode\":\"chatgpt\",\"tokens\":{\"access_token\":\"only\"}"))
     }
 
     @Test
@@ -91,6 +101,11 @@ class CodexPlanAdapterTest {
 
     private val apiKeyAuthFixture = """
         {"auth_mode":"apikey","access_token":"api-key-value","refresh_token":"must-not-be-used","account_id":"acct"}
+    """.trimIndent()
+
+    /** Codex 0.17x layout: credentials nested under `tokens` (refresh_token present but never read). */
+    private val nestedTokensAuthFixture = """
+        {"auth_mode":"chatgpt","tokens":{"id_token":"jwt","access_token":"nested-access","refresh_token":"must-not-be-used","account_id":"nested-account"}}
     """.trimIndent()
 
     private val missingRequiredFieldFixture = """

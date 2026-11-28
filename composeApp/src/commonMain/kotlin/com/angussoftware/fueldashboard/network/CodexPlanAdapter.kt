@@ -169,12 +169,22 @@ internal data class CodexUsageSnapshot(val windows: List<CodexUsageWindow>)
 /**
  * Parses the local auth JSON without retaining or touching refresh credentials.
  * Any malformed or incomplete required field becomes a clean no-data result.
+ *
+ * Two layouts are accepted because Codex changed formats across versions:
+ * older flat `{"auth_mode","access_token","account_id"}` and the current
+ * `{"auth_mode","tokens":{"access_token","account_id"}}`. Field lookup never
+ * touches `refresh_token`, so both layouts parse without reading it.
  */
 internal fun parseCodexAuth(payload: String): CodexAuth? = runCatching {
     val root = SharedHttpClient.json.parseToJsonElement(payload).jsonObject
     val authMode = root.stringValue("auth_mode") ?: return@runCatching null
-    val accessToken = root.stringValue("access_token") ?: return@runCatching null
-    val accountId = root.stringValue("account_id") ?: return@runCatching null
+    val tokens = root["tokens"]?.jsonObject
+    val accessToken = root.stringValue("access_token")
+        ?: tokens?.stringValue("access_token")
+        ?: return@runCatching null
+    val accountId = root.stringValue("account_id")
+        ?: tokens?.stringValue("account_id")
+        ?: return@runCatching null
     CodexAuth(authMode, accessToken, accountId)
 }.getOrNull()
 
