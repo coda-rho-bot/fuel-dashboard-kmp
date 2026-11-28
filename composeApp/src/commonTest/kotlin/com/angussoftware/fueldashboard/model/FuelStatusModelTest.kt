@@ -224,7 +224,7 @@ class FuelStatusModelTest {
 
 
     @Test
-    fun hudLeadsWithTheShorterWindowForTwoWindowPlans() {
+    fun multiWindowProvidersGetOneHudLinePerWindowShortestFirst() {
         val state = DashboardState(
             providerReports = mapOf(
                 "codex" to report("codex", "Codex (ChatGPT plan)", remainingPct = 36, resetsAt = 1_000L).copy(
@@ -233,13 +233,20 @@ class FuelStatusModelTest {
                         ReportWindow(name = "5-hour", remainingPct = 93, resetsAt = 500L, windowHours = 5.0),
                     ),
                 ),
+                "zai" to report("zai", "z.ai", remainingPct = 55, resetsAt = 9_000L),
             ),
         )
         val model = FuelStatusModel.from(state)
 
-        val codex = model.quotaLines.single()
-        assertEquals(93, codex.remainingPct)
-        assertEquals(500L, codex.resetsAt)
-        assertEquals(5.0, codex.windowHours)
+        assertEquals(3, model.quotaLines.size)
+        val codexFiveHour = model.quotaLines[0]
+        assertEquals("Codex (ChatGPT plan) 5h", codexFiveHour.name)
+        assertEquals(93, codexFiveHour.remainingPct)
+        assertEquals(500L, codexFiveHour.resetsAt)
+        val codexWeekly = model.quotaLines[1]
+        assertEquals("Codex (ChatGPT plan) 7d", codexWeekly.name)
+        assertEquals(36, codexWeekly.remainingPct)
+        // Single-window providers render exactly as before.
+        assertEquals("z.ai", model.quotaLines[2].name)
     }
 }

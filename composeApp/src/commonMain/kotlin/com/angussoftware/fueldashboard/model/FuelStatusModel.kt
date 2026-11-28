@@ -2,6 +2,7 @@ package com.angussoftware.fueldashboard.model
 
 import com.angussoftware.fueldashboard.presentation.DashboardState
 import com.angussoftware.fueldashboard.util.epochMillis
+import kotlin.math.roundToInt
 
 /**
  * Platform-neutral status summary for persistent surfaces: the Android
@@ -94,22 +95,35 @@ data class FuelStatusModel(
             // are represented in creditLines instead (no duplicate "—" rows).
             val quotaLines = reports
                 .filter { it.remainingPct != null }
-                .map { r ->
-                    // Two-window plan providers (Codex, Claude Code): the HUD
-                    // and notification lead with the SHORTER window — the
-                    // near-term cadence, matching how single-window providers
-                    // read. The most-used window stays on the dashboard card,
-                    // which shows both rows.
-                    val shortWindow = r.windows
-                        .filter { it.windowHours > 0.0 }
-                        .minByOrNull { it.windowHours }
-                    QuotaLine(
-                        name = r.displayName,
-                        remainingPct = shortWindow?.remainingPct ?: r.remainingPct,
-                        resetsAt = shortWindow?.resetsAt ?: r.resetsAt,
-                        available = r.available,
-                        windowHours = shortWindow?.windowHours ?: r.windowHours,
-                    )
+                .flatMap { r ->
+                    // Multi-window plan providers (Codex, Claude Code): one
+                    // line per window — shorter window first — so the HUD and
+                    // notification show every gauge, matching the dashboard
+                    // card. Single-window providers render exactly as before.
+                    val windows = r.windows
+                        .filter { it.windowHours > 0.0 && it.remainingPct != null }
+                        .sortedBy { it.windowHours }
+                    if (windows.size > 1) {
+                        windows.map { w ->
+                            QuotaLine(
+                                name = "${r.displayName} ${compactWindowLabel(w)}",
+                                remainingPct = w.remainingPct,
+                                resetsAt = w.resetsAt,
+                                available = r.available,
+                                windowHours = w.windowHours,
+                            )
+                        }
+                    } else {
+                        listOf(
+                            QuotaLine(
+                                name = r.displayName,
+                                remainingPct = r.remainingPct,
+                                resetsAt = r.resetsAt,
+                                available = r.available,
+                                windowHours = r.windowHours,
+                            ),
+                        )
+                    }
                 }
 
             val creditLines = buildList {
@@ -142,6 +156,22 @@ data class FuelStatusModel(
         /**
          * "2h 15m", "45m", "3d 4h", "…" — countdown for notification lines.
          */
+        /**
+         * Compact per-window suffix for multi-window HUD lines: "5h", "12h",
+         * "7d". Rounds hours to the nearest human unit; anything under an
+         * hour shows minutes. Falls back to the window name when the number
+         * does not read cleanly.
+         */
+        private fun compactWindowLabel(window: ReportWindow): String {
+            val hours = window.windowHours
+            return when {
+                hours >= 48.0 -> "${(hours / 24.0).roundToInt()}d"
+                hours >= 1.0 -> "${hours.roundToInt()}h"
+                hours > 0.0 -> "${(hours * 60.0).roundToInt()}m"
+                else -> window.name
+            }
+        }
+
         fun formatCountdown(resetsAt: Long?, now: Long = epochMillis()): String? {
             if (resetsAt == null) return null
             val ms = resetsAt - now
