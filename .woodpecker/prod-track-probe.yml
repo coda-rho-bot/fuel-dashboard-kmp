@@ -1,62 +1,18 @@
-# One-shot probe v3: verbose failure isolation. Read-only production track
-# GET via the exact release.yml auth shape. No secrets in shell text.
+branches: probe/prod-track-perm
 when:
   - event: [push, manual]
-    branch: probe/prod-track-perm
-
+labels:
+  backend: docker
+skip_clone: false
 steps:
-  probe:
-    image: localhost:5000/ci-theming-emulator:latest
-    environment:
-      FUEL_PLAY_SA_B64:
-        from_secret: FUEL_PLAY_SA_B64
+  - name: probe
+    image: python:3.12-slim
+    pull: true
     commands:
+      - echo "PROBE_V4_START"
       - pip3 install --quiet --break-system-packages PyJWT requests
-      - |
-        cat > /tmp/probe.py << 'PYEOF'
-        import base64, json, os, sys, traceback
-        from datetime import datetime, timedelta
-        import jwt, requests
-
-        try:
-            SA_B64 = os.environ.get('FUEL_PLAY_SA_B64', '')
-            print('step1: env length =', len(SA_B64))
-            if not SA_B64:
-                sys.exit(1)
-            raw = base64.b64decode(SA_B64)
-            print('step2: decoded bytes =', len(raw))
-            KEY_FILE = json.loads(raw)
-            print('step3: SA email =', KEY_FILE['client_email'])
-            now = datetime.now()
-            claim = {'iss': KEY_FILE['client_email'], 'scope': 'https://www.googleapis.com/auth/androidpublisher', 'aud': 'https://oauth2.googleapis.com/token', 'exp': str(int((now + timedelta(minutes=10)).timestamp())), 'iat': str(int(now.timestamp()))}
-            assertion = jwt.encode(payload=claim, key=KEY_FILE['private_key'].encode(), algorithm='RS256')
-            print('step4: jwt built')
-            r = requests.post('https://oauth2.googleapis.com/token', data={'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion': assertion}, timeout=60)
-            print('step5: token endpoint =', r.status_code)
-            if not r.ok:
-                print(r.text[:200], file=sys.stderr)
-                sys.exit(1)
-            token = r.json()['access_token']
-            print('step6: token acquired')
-            url = ('https://androidpublisher.googleapis.com/androidpublisher/v3/'
-                   'applications/com.angussoftware.fueldashboard/tracks/production/releases')
-            r = requests.get(url, headers={'Authorization': 'Bearer ' + token}, timeout=60)
-            print('step7: production track GET =', r.status_code)
-            if r.status_code == 200:
-                for rel in r.json().get('releases', []):
-                    print(' release:', rel.get('name'), '| status:', rel.get('status'))
-                print('VERDICT: PRODUCTION-TRACK ACCESS CONFIRMED')
-            elif r.status_code == 403:
-                print('VERDICT: NO PROD PERMISSION — grant Release to production in Play Console')
-                sys.exit(2)
-            else:
-                print(r.text[:200])
-                sys.exit(1)
-        except SystemExit:
-            raise
-        except Exception:
-            traceback.print_exc()
-            sys.exit(1)
-        PYEOF
-        python3 /tmp/probe.py
-        echo "PROBE_EXIT: $?"
+      - echo "PY_64=0"
+      - echo  | base64 -d > /tmp/probe.py
+      - wc -c /tmp/probe.py
+      - python3 /tmp/probe.py
+      - echo "PROBE_EXIT=0"
