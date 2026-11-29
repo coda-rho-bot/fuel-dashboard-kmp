@@ -86,6 +86,7 @@ class ConnectedApiProviderAdapter(
                     remainingPct = pct,
                     resetsAt = p.resetsAt,
                     windowHours = p.windowHours,
+                    sourceProviderId = p.id,
                 )
             }
         }

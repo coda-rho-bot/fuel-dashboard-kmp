@@ -765,6 +765,8 @@ fun getLanUrl(): String {
  * These interfaces are never a useful LAN advertisement target.
  */
 private fun isVirtualBridge(iface: NetworkInterface): Boolean {
+    // Prefix match is authoritative (docker always uses br-*/docker0/veth*
+    // naming); the isVirtual flag only gates the 172.16/12 heuristic below.
     val name = iface.name.lowercase()
     if (name.startsWith("br-") || name == "docker0" ||
         name.startsWith("veth") || name.startsWith("docker")

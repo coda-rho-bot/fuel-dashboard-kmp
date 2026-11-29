@@ -1844,6 +1844,7 @@ class FuelViewModel(
                         remainingPct = p.remainingPct,
                         resetsAt = p.resetsAt,
                         windowHours = p.windowHours,
+                        sourceProviderId = p.id,
                     )
                 }
                 // Headline must come from ONE gauge: %, reset, and window from

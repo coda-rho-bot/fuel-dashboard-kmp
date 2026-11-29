@@ -96,24 +96,51 @@ data class FuelStatusModel(
 
             // Windowed quotas only — credit-only providers have no %/reset and
             // are represented in creditLines instead (no duplicate "—" rows).
-            // Remote Dashboard bundle dedup: a CONNECTED_API report bundles
-            // the remote server's provider gauges (its own windows). Those
-            // same gauges arrive under real provider names via dormant
-            // hydration, so the bundle lines are duplicates with worse
-            // labels — drop them whenever named lines exist. Fallback: an
-            // agents-only sync with a manually-added Remote Dashboard (no
-            // dormant providers) has the bundle as its ONLY gauge source —
-            // keep it there or the notification shows nothing.
-            val namedQuotaReports = reports.filter {
-                it.remainingPct != null && it.providerId !in connectedApiIds
-            }
-            val connectedQuotaReports = reports.filter {
-                it.remainingPct != null && it.providerId in connectedApiIds
-            }
-            val quotaSources = namedQuotaReports.ifEmpty { connectedQuotaReports }
-            val quotaLines = quotaSources.flatMap { r ->
-                quotaLinesFor(r)
-            }
+            // Remote Dashboard bundle dedup, PER-WINDOW: a CONNECTED_API
+            // report bundles the remote server's provider gauges (its
+            // windows, each tagged sourceProviderId). A bundle window that
+            // has a local named counterpart (dormant-hydrated direct
+            // provider rendering its own line) is a duplicate — hide it.
+            // Unmatched windows are gauges for providers the server added
+            // AFTER this device's last settings sync: they have no local
+            // config and would otherwise never display — keep them, labeled
+            // with the gauge's own name (window.name is the server-side
+            // provider display name). Report-level dedup here would drop
+            // those unmatched gauges wholesale (review finding, PR #190:
+            // sync z.ai, add Codex server-side → Codex vanished from the
+            // phone until the next settings sync).
+            val namedProviderIds = reports
+                .filter { it.providerId !in connectedApiIds }
+                .map { it.providerId }.toSet()
+            val quotaLines = reports
+                .filter { it.remainingPct != null }
+                .flatMap { r ->
+                    if (r.providerId in connectedApiIds) {
+                        // Unmatched bundle windows are each a DIFFERENT
+                        // remote provider's gauge: render one line per
+                        // window under the window's own name with its own
+                        // numbers — never the report headline's. The
+                        // displayName prefix ("Remote Dashboard 5h") is
+                        // also wrong here: these are cross-provider gauges.
+                        r.windows
+                            .filter { w ->
+                                w.sourceProviderId !in namedProviderIds &&
+                                    w.remainingPct != null
+                            }
+                            .sortedBy { it.windowHours }
+                            .map { w ->
+                                QuotaLine(
+                                    name = w.name,
+                                    remainingPct = w.remainingPct,
+                                    resetsAt = w.resetsAt,
+                                    available = r.available,
+                                    windowHours = w.windowHours,
+                                )
+                            }
+                    } else {
+                        quotaLinesFor(r)
+                    }
+                }
 
             val creditLines = buildList {
                 // ALL credit-pool providers (was firstOrNull only) + prepaid
@@ -142,9 +169,6 @@ data class FuelStatusModel(
             )
         }
 
-        /**
-         * "2h 15m", "45m", "3d 4h", "…" — countdown for notification lines.
-         */
         /**
          * One QuotaLine per gauge window, or a single line for single-window
          * providers. Multi-window plan providers (Codex, Claude Code): one
@@ -195,6 +219,9 @@ data class FuelStatusModel(
             }
         }
 
+        /**
+         * "2h 15m", "45m", "3d 4h", "…" — countdown for notification lines.
+         */
         fun formatCountdown(resetsAt: Long?, now: Long = epochMillis()): String? {
             if (resetsAt == null) return null
             val ms = resetsAt - now

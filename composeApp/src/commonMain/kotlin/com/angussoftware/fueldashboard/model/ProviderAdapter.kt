@@ -68,6 +68,16 @@ data class ReportWindow(
     val windowHours: Double,
     /** True when resetsAt was computed from a fallback (API didn't return the real value). */
     val resetEstimated: Boolean = false,
+    /**
+     * Provider ID this window's gauge belongs to, when known. Set on
+     * CONNECTED_API bundle windows built from the remote /dashboard
+     * snapshot (the gauge's provider id on the server) — used by
+     * FuelStatusModel to hide bundle gauges that have a named local
+     * counterpart (dormant-hydrated) while keeping unmatched ones
+     * (providers added on the server after the phone's last sync).
+     * Null for direct-provider windows (the report's providerId is the id).
+     */
+    val sourceProviderId: String? = null,
 )
 
 /**

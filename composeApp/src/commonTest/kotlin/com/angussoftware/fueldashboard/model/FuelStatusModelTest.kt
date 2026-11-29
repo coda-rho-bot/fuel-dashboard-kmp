@@ -259,10 +259,14 @@ class FuelStatusModelTest {
     )
 
     @Test
-    fun remoteDashboardBundleHiddenWhenNamedProvidersExist() {
+    fun remoteDashboardDuplicateWindowsHiddenUnmatchedKept() {
         // Phone in connected mode: dormant direct providers hydrate gauges
         // from the remote snapshot; the CONNECTED_API report bundles the
-        // SAME gauges under "Remote Dashboard" labels — those must drop.
+        // server's gauges. The z.ai bundle window is a NAMED duplicate —
+        // hidden. The Codex gauge has no local config (server added it
+        // after the phone's last sync) — it must SURVIVE, labeled with the
+        // server-side name (review finding, PR #190: report-level dedup
+        // dropped it and the phone never showed Codex until re-sync).
         val state = DashboardState(
             settings = MultiProviderSettings(
                 providers = listOf(
@@ -276,15 +280,58 @@ class FuelStatusModelTest {
                     "synced-orchestrator", "Remote Dashboard", remainingPct = 49, resetsAt = 9_000L,
                 ).copy(
                     windows = listOf(
-                        ReportWindow(name = "z.ai", remainingPct = 49, resetsAt = 9_000L, windowHours = 12.0),
-                        ReportWindow(name = "Codex 5h", remainingPct = 7, resetsAt = 500L, windowHours = 5.0),
+                        ReportWindow(
+                            name = "z.ai", remainingPct = 49, resetsAt = 9_000L, windowHours = 12.0,
+                            sourceProviderId = "zai",
+                        ),
+                        ReportWindow(
+                            name = "Codex (ChatGPT plan)", remainingPct = 7, resetsAt = 500L, windowHours = 168.0,
+                            sourceProviderId = "provider-1795890178841",
+                        ),
                     ),
                 ),
             ),
         )
         val model = FuelStatusModel.from(state)
 
-        // Only the named line survives; zero "Remote Dashboard" lines.
+        // z.ai renders once (named line, its own numbers); Codex survives
+        // as a bundle window line (window name + window numbers). Settings
+        // order puts the connected provider first → Codex line, then z.ai.
+        assertEquals(2, model.quotaLines.size)
+        assertEquals("Codex (ChatGPT plan)", model.quotaLines[0].name)
+        assertEquals(7, model.quotaLines[0].remainingPct)
+        assertEquals("z.ai", model.quotaLines[1].name)
+        assertEquals(49, model.quotaLines[1].remainingPct)
+    }
+
+    @Test
+    fun remoteDashboardFullCoverageHidesEntireBundle() {
+        // Every bundle window has a named counterpart (full dormant
+        // hydration) — the bundle contributes ZERO lines; no stale
+        // "Remote Dashboard" row remains.
+        val state = DashboardState(
+            settings = MultiProviderSettings(
+                providers = listOf(
+                    connectedProvider("synced-orchestrator", "Remote Dashboard"),
+                    ProviderConfig(id = "zai", kind = ProviderKind.ZAI, displayName = "z.ai"),
+                ),
+            ),
+            providerReports = mapOf(
+                "zai" to report("zai", "z.ai", remainingPct = 49, resetsAt = 9_000L),
+                "synced-orchestrator" to report(
+                    "synced-orchestrator", "Remote Dashboard", remainingPct = 49, resetsAt = 9_000L,
+                ).copy(
+                    windows = listOf(
+                        ReportWindow(
+                            name = "z.ai", remainingPct = 49, resetsAt = 9_000L, windowHours = 12.0,
+                            sourceProviderId = "zai",
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val model = FuelStatusModel.from(state)
+
         assertEquals(1, model.quotaLines.size)
         assertEquals("z.ai", model.quotaLines[0].name)
     }
@@ -312,10 +359,11 @@ class FuelStatusModelTest {
         )
         val model = FuelStatusModel.from(state)
 
-        // Multi-window bundle lines render (shortest first), as fallback.
+        // Bundle windows render under their own names (shortest first), as
+        // fallback — the phone's only gauge source.
         assertEquals(2, model.quotaLines.size)
-        assertEquals("Remote Dashboard 5h", model.quotaLines[0].name)
-        assertEquals("Remote Dashboard 12h", model.quotaLines[1].name)
+        assertEquals("Codex 5h", model.quotaLines[0].name)
+        assertEquals("z.ai", model.quotaLines[1].name)
     }
 
     @Test
