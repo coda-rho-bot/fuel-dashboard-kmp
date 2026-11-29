@@ -7,6 +7,9 @@ steps:
   - name: probe
     image: python:3.12-slim
     pull: true
+    environment:
+      FUEL_PLAY_SA_B64:
+        from_secret: FUEL_PLAY_SA_B64
     commands:
       - echo "PROBE_V5_START"
       - pip3 install --quiet --break-system-packages PyJWT requests
