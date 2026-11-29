@@ -82,6 +82,9 @@ data class FuelStatusModel(
             // alphabetical fallback. Ordering flows to HUD + notification rows.
             val orderIndex = state.settings.providers
                 .mapIndexed { i, p -> p.id to i }.toMap()
+            val connectedApiIds = state.settings.providers
+                .filter { it.kind == ProviderKind.CONNECTED_API }
+                .map { it.id }.toSet()
             val reports = state.providerReports.values
                 .filter { it.available }
                 .sortedWith(
@@ -93,38 +96,24 @@ data class FuelStatusModel(
 
             // Windowed quotas only — credit-only providers have no %/reset and
             // are represented in creditLines instead (no duplicate "—" rows).
-            val quotaLines = reports
-                .filter { it.remainingPct != null }
-                .flatMap { r ->
-                    // Multi-window plan providers (Codex, Claude Code): one
-                    // line per window — shorter window first — so the HUD and
-                    // notification show every gauge, matching the dashboard
-                    // card. Single-window providers render exactly as before.
-                    val windows = r.windows
-                        .filter { it.windowHours > 0.0 && it.remainingPct != null }
-                        .sortedBy { it.windowHours }
-                    if (windows.size > 1) {
-                        windows.map { w ->
-                            QuotaLine(
-                                name = "${r.displayName} ${compactWindowLabel(w)}",
-                                remainingPct = w.remainingPct,
-                                resetsAt = w.resetsAt,
-                                available = r.available,
-                                windowHours = w.windowHours,
-                            )
-                        }
-                    } else {
-                        listOf(
-                            QuotaLine(
-                                name = r.displayName,
-                                remainingPct = r.remainingPct,
-                                resetsAt = r.resetsAt,
-                                available = r.available,
-                                windowHours = r.windowHours,
-                            ),
-                        )
-                    }
-                }
+            // Remote Dashboard bundle dedup: a CONNECTED_API report bundles
+            // the remote server's provider gauges (its own windows). Those
+            // same gauges arrive under real provider names via dormant
+            // hydration, so the bundle lines are duplicates with worse
+            // labels — drop them whenever named lines exist. Fallback: an
+            // agents-only sync with a manually-added Remote Dashboard (no
+            // dormant providers) has the bundle as its ONLY gauge source —
+            // keep it there or the notification shows nothing.
+            val namedQuotaReports = reports.filter {
+                it.remainingPct != null && it.providerId !in connectedApiIds
+            }
+            val connectedQuotaReports = reports.filter {
+                it.remainingPct != null && it.providerId in connectedApiIds
+            }
+            val quotaSources = namedQuotaReports.ifEmpty { connectedQuotaReports }
+            val quotaLines = quotaSources.flatMap { r ->
+                quotaLinesFor(r)
+            }
 
             val creditLines = buildList {
                 // ALL credit-pool providers (was firstOrNull only) + prepaid
@@ -156,6 +145,40 @@ data class FuelStatusModel(
         /**
          * "2h 15m", "45m", "3d 4h", "…" — countdown for notification lines.
          */
+        /**
+         * One QuotaLine per gauge window, or a single line for single-window
+         * providers. Multi-window plan providers (Codex, Claude Code): one
+         * line per window — shorter window first — so the HUD and
+         * notification show every gauge, matching the dashboard card.
+         * Single-window providers render exactly one line.
+         */
+        private fun quotaLinesFor(r: ProviderReport): List<QuotaLine> {
+            val windows = r.windows
+                .filter { it.windowHours > 0.0 && it.remainingPct != null }
+                .sortedBy { it.windowHours }
+            return if (windows.size > 1) {
+                windows.map { w ->
+                    QuotaLine(
+                        name = "${r.displayName} ${compactWindowLabel(w)}",
+                        remainingPct = w.remainingPct,
+                        resetsAt = w.resetsAt,
+                        available = r.available,
+                        windowHours = w.windowHours,
+                    )
+                }
+            } else {
+                listOf(
+                    QuotaLine(
+                        name = r.displayName,
+                        remainingPct = r.remainingPct,
+                        resetsAt = r.resetsAt,
+                        available = r.available,
+                        windowHours = r.windowHours,
+                    ),
+                )
+            }
+        }
+
         /**
          * Compact per-window suffix for multi-window HUD lines: "5h", "12h",
          * "7d". Rounds hours to the nearest human unit; anything under an

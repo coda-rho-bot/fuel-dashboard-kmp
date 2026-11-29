@@ -744,6 +744,7 @@ fun getLanUrl(): String {
         val interfaces = NetworkInterface.getNetworkInterfaces()
         for (iface in interfaces) {
             if (!iface.isUp || iface.isLoopback) continue
+            if (isVirtualBridge(iface)) continue
             for (addr in iface.inetAddresses) {
                 if (!addr.isLoopbackAddress && addr.isSiteLocalAddress) {
                     return "http://${addr.hostAddress}:${EmbeddedServer.DEFAULT_PORT}"
@@ -754,6 +755,34 @@ fun getLanUrl(): String {
     } catch (e: Exception) {
         "http://localhost:${EmbeddedServer.DEFAULT_PORT}"
     }
+}
+
+/**
+ * Docker/virtual-bridge filter: docker bridge networks (br-*, docker0, veth*)
+ * re-deal their 172.16-31.x addresses on every daemon restart. An address
+ * captured from one of these interfaces dies silently days later — a phone
+ * that synced against it (QR-embedded serverUrl) spins forever on retry.
+ * These interfaces are never a useful LAN advertisement target.
+ */
+private fun isVirtualBridge(iface: NetworkInterface): Boolean {
+    val name = iface.name.lowercase()
+    if (name.startsWith("br-") || name == "docker0" ||
+        name.startsWith("veth") || name.startsWith("docker")
+    ) {
+        return true
+    }
+    // Belt-and-braces: any site-local address in the RFC1918 172.16/12 range
+    // on an interface the kernel flags virtual is a docker bridge.
+    if (iface.isVirtual) {
+        for (addr in iface.inetAddresses) {
+            val host = addr.hostAddress ?: continue
+            if (host.startsWith("172.")) {
+                val second = host.split(".")[1].toIntOrNull() ?: continue
+                if (second in 16..31) return true
+            }
+        }
+    }
+    return false
 }
 
 // ── Registration request/response models ──────────────────────────────

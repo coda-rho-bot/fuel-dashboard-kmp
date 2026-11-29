@@ -249,4 +249,96 @@ class FuelStatusModelTest {
         // Single-window providers render exactly as before.
         assertEquals("z.ai", model.quotaLines[2].name)
     }
+
+    // ── Remote Dashboard bundle dedup (connected mode) ──────────────────
+
+    private fun connectedProvider(id: String, name: String) = ProviderConfig(
+        id = id,
+        kind = ProviderKind.CONNECTED_API,
+        displayName = name,
+    )
+
+    @Test
+    fun remoteDashboardBundleHiddenWhenNamedProvidersExist() {
+        // Phone in connected mode: dormant direct providers hydrate gauges
+        // from the remote snapshot; the CONNECTED_API report bundles the
+        // SAME gauges under "Remote Dashboard" labels — those must drop.
+        val state = DashboardState(
+            settings = MultiProviderSettings(
+                providers = listOf(
+                    connectedProvider("synced-orchestrator", "Remote Dashboard"),
+                    ProviderConfig(id = "zai", kind = ProviderKind.ZAI, displayName = "z.ai"),
+                ),
+            ),
+            providerReports = mapOf(
+                "zai" to report("zai", "z.ai", remainingPct = 49, resetsAt = 9_000L),
+                "synced-orchestrator" to report(
+                    "synced-orchestrator", "Remote Dashboard", remainingPct = 49, resetsAt = 9_000L,
+                ).copy(
+                    windows = listOf(
+                        ReportWindow(name = "z.ai", remainingPct = 49, resetsAt = 9_000L, windowHours = 12.0),
+                        ReportWindow(name = "Codex 5h", remainingPct = 7, resetsAt = 500L, windowHours = 5.0),
+                    ),
+                ),
+            ),
+        )
+        val model = FuelStatusModel.from(state)
+
+        // Only the named line survives; zero "Remote Dashboard" lines.
+        assertEquals(1, model.quotaLines.size)
+        assertEquals("z.ai", model.quotaLines[0].name)
+    }
+
+    @Test
+    fun remoteDashboardBundleSurvivesAsOnlyGaugeSource() {
+        // Agents-only sync + manually-added Remote Dashboard: no dormant
+        // providers, the bundle is the ONLY gauge source — keep it.
+        val state = DashboardState(
+            settings = MultiProviderSettings(
+                providers = listOf(
+                    connectedProvider("synced-orchestrator", "Remote Dashboard"),
+                ),
+            ),
+            providerReports = mapOf(
+                "synced-orchestrator" to report(
+                    "synced-orchestrator", "Remote Dashboard", remainingPct = 49, resetsAt = 9_000L,
+                ).copy(
+                    windows = listOf(
+                        ReportWindow(name = "z.ai", remainingPct = 49, resetsAt = 9_000L, windowHours = 12.0),
+                        ReportWindow(name = "Codex 5h", remainingPct = 7, resetsAt = 500L, windowHours = 5.0),
+                    ),
+                ),
+            ),
+        )
+        val model = FuelStatusModel.from(state)
+
+        // Multi-window bundle lines render (shortest first), as fallback.
+        assertEquals(2, model.quotaLines.size)
+        assertEquals("Remote Dashboard 5h", model.quotaLines[0].name)
+        assertEquals("Remote Dashboard 12h", model.quotaLines[1].name)
+    }
+
+    @Test
+    fun directModeUnchangedWhenNoRemoteDashboardConfigured() {
+        // Desktop/direct mode: no CONNECTED_API provider in settings →
+        // byte-identical behaviour to the pre-filter model.
+        val state = DashboardState(
+            settings = MultiProviderSettings(
+                providers = listOf(
+                    ProviderConfig(id = "zai", kind = ProviderKind.ZAI, displayName = "z.ai"),
+                ),
+            ),
+            providerReports = mapOf(
+                "zai" to report("zai", "z.ai", remainingPct = 49, resetsAt = 9_000L),
+                // A stray report with a providerId NOT in settings keeps
+                // rendering (removed-mid-flight providers still display).
+                "orphan" to report("orphan", "Orphan", remainingPct = 10, resetsAt = 100L),
+            ),
+        )
+        val model = FuelStatusModel.from(state)
+
+        assertEquals(2, model.quotaLines.size)
+        assertTrue(model.quotaLines.any { it.name == "z.ai" })
+        assertTrue(model.quotaLines.any { it.name == "Orphan" })
+    }
 }
