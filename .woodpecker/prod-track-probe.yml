@@ -1,52 +1,54 @@
-# One-shot probe: does the CI service account have read (and thus release)
-# rights on the PRODUCTION track? Read-only — no edit, no upload, no commit.
+# One-shot probe: does the CI service account have release rights on the
+# PRODUCTION track? Read-only track GET — no edit, no upload, no commit.
+# Mirrors release.yml's auth exactly (PyJWT, same env-secret path).
 when:
   - event: [push, manual]
     branch: probe/prod-track-perm
 
 steps:
   probe:
-    image: python:3.12-slim
+    image: localhost:5000/ci-theming-emulator:latest
     environment:
       FUEL_PLAY_SA_B64:
         from_secret: FUEL_PLAY_SA_B64
     commands:
-      - pip install -q google-auth requests
+      - pip3 install --quiet --break-system-packages PyJWT requests
       - |
         cat > /tmp/probe.py << 'PYEOF'
-        import base64, os, json, urllib.request
-        import google.auth.transport.requests
-        from google.oauth2 import service_account
-        import tempfile, pathlib
+        import base64, json, os, sys
+        from datetime import datetime, timedelta
+        import jwt, requests
 
-        b64 = os.environ['FUEL_PLAY_SA_B64']
-        with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
-            f.write(base64.b64decode(b64).decode())
-            keyfile = f.name
-
-        sa = service_account.Credentials.from_service_account_file(
-            keyfile, scopes=['https://www.googleapis.com/auth/androidpublisher'])
-        sa.refresh(google.auth.transport.requests.Request())
+        SA_B64 = os.environ.get('FUEL_PLAY_SA_B64', '')
+        if not SA_B64:
+            print('FATAL: FUEL_PLAY_SA_B64 not set', file=sys.stderr)
+            sys.exit(1)
+        KEY_FILE = json.loads(base64.b64decode(SA_B64))
+        print('SA email:', KEY_FILE['client_email'])
+        now = datetime.now()
+        claim = {'iss': KEY_FILE['client_email'], 'scope': 'https://www.googleapis.com/auth/androidpublisher', 'aud': 'https://oauth2.googleapis.com/token', 'exp': str(int((now + timedelta(minutes=10)).timestamp())), 'iat': str(int(now.timestamp()))}
+        assertion = jwt.encode(payload=claim, key=KEY_FILE['private_key'].encode(), algorithm='RS256')
+        r = requests.post('https://oauth2.googleapis.com/token', data={'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion': assertion}, timeout=60)
+        if not r.ok:
+            print(f'TOKEN FAILED: {r.status_code}: {r.text}', file=sys.stderr)
+            sys.exit(1)
+        token = r.json()['access_token']
         print('token OK')
 
-        # Read-only production track probe
         url = ('https://androidpublisher.googleapis.com/androidpublisher/v3/'
                'applications/com.angussoftware.fueldashboard/tracks/production/releases')
-        req = urllib.request.Request(url, headers={'Authorization': 'Bearer ' + sa.token})
-        try:
-            r = urllib.request.urlopen(req, timeout=30)
-            data = json.load(r)
+        r = requests.get(url, headers={'Authorization': 'Bearer ' + token}, timeout=60)
+        if r.status_code == 200:
             print('PRODUCTION READ: 200 OK')
-            for rel in data.get('releases', []):
+            for rel in r.json().get('releases', []):
                 print(' release:', rel.get('name'), '| status:', rel.get('status'))
-        except urllib.error.HTTPError as e:
-            body = e.read()[:300].decode(errors='replace')
-            print(f'PRODUCTION READ: HTTP {e.code}')
-            print(body)
-            if e.code == 403:
-                print('VERDICT: NO production release permission')
-                raise SystemExit(2)
-            raise SystemExit(1)
-        print('VERDICT: production track ACCESSIBLE (release-to-prod implied)')
+            print('VERDICT: PRODUCTION-TRACK ACCESS CONFIRMED')
+        elif r.status_code == 403:
+            print(f'PRODUCTION READ: 403 FORBIDDEN — SA cannot release to production')
+            print('VERDICT: NO PROD PERMISSION — grant "Release to production" in Play Console')
+            sys.exit(2)
+        else:
+            print(f'PRODUCTION READ: HTTP {r.status_code}: {r.text[:200]}')
+            sys.exit(1)
         PYEOF
         python3 /tmp/probe.py
