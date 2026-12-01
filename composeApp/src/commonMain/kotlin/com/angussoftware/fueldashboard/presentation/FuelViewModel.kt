@@ -50,6 +50,7 @@ import com.angussoftware.fueldashboard.network.TogetherProviderAdapter
 import com.angussoftware.fueldashboard.network.XaiProviderAdapter
 import com.angussoftware.fueldashboard.network.OpenAIProviderAdapter
 import com.angussoftware.fueldashboard.network.OpenAiCompatibleProviderAdapter
+import com.angussoftware.fueldashboard.network.QwenTokenPlanProviderAdapter
 import com.angussoftware.fueldashboard.network.ZaiProviderAdapter
 import com.angussoftware.fueldashboard.settings.AgentSettingsStore
 import com.angussoftware.fueldashboard.settings.FuelSettingsStore
@@ -1301,6 +1302,11 @@ class FuelViewModel(
                 providerId = config.id,
                 apiKey = resolvedKey,
                 baseUrl = config.resolvedServerUrl(),
+                customDisplayName = config.resolvedDisplayName(),
+            )
+            ProviderKind.QWEN_TOKEN_PLAN -> QwenTokenPlanProviderAdapter(
+                providerId = config.id,
+                cookieHeader = resolvedKey,
                 customDisplayName = config.resolvedDisplayName(),
             )
             ProviderKind.OPENAI -> OpenAIProviderAdapter(

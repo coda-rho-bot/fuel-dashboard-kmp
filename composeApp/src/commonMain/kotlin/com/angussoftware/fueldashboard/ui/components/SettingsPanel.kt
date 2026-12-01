@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsApplications
 import androidx.compose.material.icons.filled.SmartToy
@@ -1070,6 +1071,7 @@ internal fun ProviderConfigRow(
                         ProviderKind.CLAUDE_CODE -> Icons.Default.Cloud
                         ProviderKind.CODEX -> Icons.Default.Cloud
                         ProviderKind.OPENAI_COMPATIBLE -> Icons.Default.Api
+                        ProviderKind.QWEN_TOKEN_PLAN -> Icons.Default.Security
                         ProviderKind.CONNECTED_API -> Icons.Default.Hub
                     },
                     contentDescription = null,
@@ -1196,6 +1198,7 @@ internal fun ProviderConfigRow(
                                         // Same wording as the add dialog: blank is
                                         // valid and means the local login.
                                         ProviderKind.CLAUDE_CODE -> "OAuth token (optional)"
+                                        ProviderKind.QWEN_TOKEN_PLAN -> "Console Cookie"
                                         else -> "API Key"
                                     },
                                 )
@@ -1227,7 +1230,9 @@ internal fun ProviderConfigRow(
                     Spacer(Modifier.height(4.dp))
                 }
 
-                if (config.kind != ProviderKind.JUNIE && config.kind != ProviderKind.CODEX) {
+                if (config.kind != ProviderKind.JUNIE && config.kind != ProviderKind.CODEX &&
+                    config.kind != ProviderKind.QWEN_TOKEN_PLAN
+                ) {
                     // Server URL (optional override)
                     OutlinedTextField(
                     value = localUrl,
@@ -1462,6 +1467,7 @@ internal fun ProviderConfigRow(
                         // Both halves are the identity — say which is missing.
                         config.kind == ProviderKind.OPENAI_COMPATIBLE && config.apiKey.isNotBlank() ->
                             "Base URL required"
+                        config.kind == ProviderKind.QWEN_TOKEN_PLAN -> "Console Cookie required"
                         else -> "API key required"
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -1600,6 +1606,7 @@ private fun AddProviderDialog(
                                 when (selectedKind) {
                                     ProviderKind.CONNECTED_API -> "Server API Key (optional)"
                                     ProviderKind.CLAUDE_CODE -> "OAuth token (optional)"
+                                    ProviderKind.QWEN_TOKEN_PLAN -> "Console Cookie (required)"
                                     else -> "${selectedKind.displayName} API Key"
                                 },
                             )
@@ -1615,6 +1622,12 @@ private fun AddProviderDialog(
                                                 "a cmd:/env:/file: reference works, so it can come from a vault " +
                                                 "instead of a file, and a token that does not expire keeps an " +
                                                 "idle account's gauge alive."
+                                        ProviderKind.QWEN_TOKEN_PLAN ->
+                                            "Token Plan credits need a browser session, not the API key. " +
+                                                "Log in to home.qwencloud.com, open DevTools → Network, pick any " +
+                                                "cs-data request, and copy the full Cookie header value here. " +
+                                                "The console session expires periodically — when it does the tile " +
+                                                "says so; re-copy. Desktop only."
                                         else -> "Stored locally, never shared."
                                     },
                                 )
@@ -1646,6 +1659,7 @@ private fun AddProviderDialog(
             ) {
                 val uriHandler = LocalUriHandler.current
                 val keyPage = when (selectedKind) {
+                    ProviderKind.QWEN_TOKEN_PLAN -> "https://home.qwencloud.com/billing/subscription/token-plan-individual"
                     ProviderKind.ZAI -> "https://z.ai/"
                     ProviderKind.LETTA_CLOUD -> "https://letta.com/"
                     ProviderKind.OPENAI -> "https://platform.openai.com/api-keys"
@@ -1711,6 +1725,7 @@ private fun AddProviderDialog(
                 ProviderKind.QWEN -> "https://dashscope.aliyuncs.com/api"
                 ProviderKind.TOGETHER -> "https://api.together.xyz"
                 ProviderKind.OPENAI_COMPATIBLE -> ""
+                ProviderKind.QWEN_TOKEN_PLAN -> ""
                 ProviderKind.JUNIE -> ""
                 ProviderKind.CLAUDE_CODE -> "https://api.anthropic.com"
                 ProviderKind.CODEX -> "https://chatgpt.com"
@@ -1816,6 +1831,8 @@ private fun AddProviderDialog(
                         ProviderKind.JUNIE -> true
                         ProviderKind.CLAUDE_CODE -> true
                         ProviderKind.CODEX -> true
+                        // The cookie IS the identity — no URL field for this kind.
+                        ProviderKind.QWEN_TOKEN_PLAN -> apiKey.isNotBlank()
                         else -> apiKey.isNotBlank()
                     },
                 ) {
