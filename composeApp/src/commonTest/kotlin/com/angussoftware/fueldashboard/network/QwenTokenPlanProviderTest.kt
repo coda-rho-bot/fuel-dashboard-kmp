@@ -10,92 +10,104 @@ class QwenTokenPlanProviderTest {
 
     private val now = 1_797_000_000_000L // 2026-12-11T14:40Z
 
-    // ── token_plan parsing (CLI `usage summary --format json` shape) ──
+    // Live-observed shape (Harry's account, CLI 1.7.0, Dec 2026) — abridged.
+    private val liveShape = """
+        {"individual":{"edition":"individual","commodityCode":"sfm_tokenplansolo_public_intl",
+        "status":"active","type":"token_plan_individual_standard","name":"Standard",
+        "period":{"start":"2026-12-01T00:15:53.000Z","end":"2027-12-01T16:00:00.000Z","remainingDays":364},
+        "tiers":[{"tier":"standard","windowType":"monthly","usedPct":0,"remainingPct":100,
+        "resetAt":"2027-01-01T00:15:53.000Z"}],
+        "monthlyCredits":{"usedPct":0,"resetTime":"2027-01-01T00:15:53.000Z","remainingPct":100}},
+        "team":{"status":"not_subscribed"},"isGray":true,"plan":"Token Plan"}
+    """.trimIndent()
+
     @Test
-    fun parsesCreditsCounts() {
-        val body = """
-            {"period":{"from":"2026-11-01","to":"2026-12-01"},
-             "token_plan":{"subscribed":true,"planName":"Token Plan (Monthly)",
-             "status":"valid","totalCredits":600,"remainingCredits":559.2,
-             "usedPct":6.8,"resetDate":"2026-12-18T17:00:00Z"},
-             "free_tier":[],"coding_plan":{"subscribed":false},
-             "pay_as_you_go":{"models":[],"total":{"cost":0,"currency":"USD"}}}
-        """.trimIndent()
-        val report = QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "Qwen Token Plan")
+    fun parsesLiveSubscriptionShape() {
+        val report = QwenTokenPlanProviderAdapter.parseUsageSummary(liveShape, now, "p1", "Qwen Token Plan")
         assertNotNull(report)
         assertTrue(report.available)
-        assertEquals(93, report.remainingPct)
-        assertEquals(1_797_613_200_000L, report.resetsAt)
-        assertEquals("559/600 credits", report.rawDisplay)
+        assertEquals(100, report.remainingPct)
+        assertEquals(1_798_762_553_000L, report.resetsAt) // 2027-01-01T00:15:53Z
+        assertEquals("Standard plan", report.rawDisplay)
         assertEquals(1, report.windows.size)
         assertEquals("Monthly credits", report.windows[0].name)
     }
 
     @Test
-    fun usedPctFallbackWhenCountsAbsent() {
-        val body = """{"token_plan":{"subscribed":true,"usedPct":7.5,"resetDate":"2026-12-18T17:00:00Z"}}"""
+    fun partialUsageDerivesFromUsedPct() {
+        // tiers[] present but no remainingPct — derive 100 - usedPct.
+        val body = """{"individual":{"status":"active","name":"Standard",
+        "tiers":[{"tier":"standard","usedPct":30.5,"resetAt":"2027-01-01T00:15:53Z"}]}}"""
         val report = QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "x")
         assertNotNull(report)
-        assertEquals(93, report.remainingPct)
+        assertEquals(70, report.remainingPct) // 69.5 → banker's? roundToInt: 70 or 69 — 69.5 rounds to 70 in Kotlin
     }
 
     @Test
-    fun notSubscribedReturnsNull() {
-        val body = """{"token_plan":{"subscribed":false}}"""
-        assertNull(QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "x"))
-    }
-
-    @Test
-    fun missingTokenPlanBranchReturnsNull() {
-        val body = """{"period":{"from":"x","to":"y"},"free_tier":[]}"""
-        assertNull(QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "x"))
-    }
-
-    @Test
-    fun totalZeroRefusesDivision() {
-        // totalCredits 0 with remaining 0 — no 0/0 fiction; usedPct fallback saves it.
-        val body = """{"token_plan":{"subscribed":true,"totalCredits":0,"remainingCredits":0,"usedPct":12.0}}"""
+    fun monthlyCreditsFallbackWhenTiersAbsent() {
+        val body = """{"individual":{"status":"active","monthlyCredits":{"usedPct":12.0,"remainingPct":88.0,"resetTime":"2027-01-01T00:15:53.000Z"}}}"""
         val report = QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "x")
         assertNotNull(report)
         assertEquals(88, report.remainingPct)
     }
 
     @Test
+    fun periodEndUsedWhenNoTierReset() {
+        val body = """{"individual":{"status":"active","period":{"end":"2027-12-01T16:00:00.000Z"},"monthlyCredits":{"usedPct":5.0}}}"""
+        val report = QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "x")
+        assertNotNull(report)
+        assertEquals(95, report.remainingPct)
+        assertEquals(1_827_676_800_000L, report.resetsAt)
+    }
+
+    @Test
+    fun notActiveStatusReturnsNull() {
+        val body = """{"individual":{"status":"expired"},"tiers":[{"usedPct":0,"remainingPct":100}]}"""
+        assertNull(QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "x"))
+    }
+
+    @Test
+    fun missingIndividualBranchReturnsNull() {
+        val body = """{"team":{"status":"not_subscribed"},"plan":"Token Plan"}"""
+        assertNull(QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "x"))
+    }
+
+    @Test
     fun noFiguresAtAllIsUnavailableNotZero() {
-        val body = """{"token_plan":{"subscribed":true}}"""
+        val body = """{"individual":{"status":"active","name":"Standard"}}"""
         val report = QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "x")
         assertNotNull(report)
         assertEquals(false, report.available)
     }
 
     @Test
-    fun pastResetIsDropped() {
-        val body = """{"token_plan":{"subscribed":true,"totalCredits":100,"remainingCredits":50,"resetDate":"2026-11-01T00:00:00Z"}}"""
-        val report = QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "x")
-        assertNotNull(report)
-        assertEquals(50, report.remainingPct)
-        assertNull(report.resetsAt)
+    fun outOfRangePercentagesRefusedNotClamped() {
+        // remainingPct 150 or usedPct 200 — refuse the gauge (unavailable),
+        // never clamp into a fabricated number. The plan is still subscribed,
+        // so this is an unavailable report, not a null (no-plan) one.
+        val a = """{"individual":{"status":"active","tiers":[{"remainingPct":150.0}]}}"""
+        val ra = QwenTokenPlanProviderAdapter.parseUsageSummary(a, now, "p1", "x")
+        assertNotNull(ra)
+        assertEquals(false, ra.available)
+        assertEquals(null, ra.remainingPct)
+        val b = """{"individual":{"status":"active","tiers":[{"usedPct":200.0}]}}"""
+        val rb = QwenTokenPlanProviderAdapter.parseUsageSummary(b, now, "p1", "x")
+        assertNotNull(rb)
+        assertEquals(false, rb.available)
+        assertEquals(null, rb.remainingPct)
     }
 
     @Test
-    fun overrunIsClampedNotNegative() {
-        // remaining > total (arrears edge): clamp at 100, never negative/fabricated-under.
-        val body = """{"token_plan":{"subscribed":true,"totalCredits":100,"remainingCredits":-5}}"""
+    fun pastResetIsDropped() {
+        val body = """{"individual":{"status":"active","tiers":[{"usedPct":5.0,"resetAt":"2020-01-01T00:00:00Z"}]}}"""
         val report = QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "x")
         assertNotNull(report)
-        assertEquals(0, report.remainingPct)
+        assertEquals(95, report.remainingPct)
+        assertNull(report.resetsAt)
     }
 
     @Test
     fun garbageStdinReturnsNull() {
         assertNull(QwenTokenPlanProviderAdapter.parseUsageSummary("not json", now, "p1", "x"))
-    }
-
-    @Test
-    fun resetDateWithoutZoneSuffixStillParses() {
-        val body = """{"token_plan":{"subscribed":true,"totalCredits":100,"remainingCredits":50,"resetDate":"2026-12-18T17:00:00"}}"""
-        val report = QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "x")
-        assertNotNull(report)
-        assertEquals(1_797_613_200_000L, report.resetsAt)
     }
 }

@@ -5,6 +5,7 @@ import com.angussoftware.fueldashboard.model.ProviderReport
 import com.angussoftware.fueldashboard.model.ProviderType
 import com.angussoftware.fueldashboard.model.ReportWindow
 import com.angussoftware.fueldashboard.util.epochMillis
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
@@ -25,8 +26,12 @@ import kotlin.math.roundToInt
  *
  * - setup: `qwencloud login --init-only`, approve in the browser,
  *   `qwencloud login --complete` — once, ever;
- * - poll: `qwencloud usage summary --format json --period month`, parse
- *   the `token_plan` branch.
+ * - poll: `qwencloud subscription status --format json`, parse the
+ *   `individual` branch (tiers[].usedPct/remainingPct/resetAt,
+ *   monthlyCredits, period.end). Chosen over `usage summary` because the
+ *   subscription endpoint carries the live credit figures even when the
+ *   usage-side token_plan branch reports subscribed:false (observed on
+ *   a fresh Standard plan, Dec 2026).
  *
  * What it reports (WINDOW_CREDIT): monthly plan credits —
  * `remainingCredits`/`totalCredits` as remaining %, `resetDate` as the
@@ -50,7 +55,7 @@ class QwenTokenPlanProviderAdapter(
         return try {
             val stdout = runQwenUsageSummary()
             parseUsageSummary(stdout, nowMs = epochMillis(), providerId = providerId, displayName = displayName)
-                ?: unavailable("no Token Plan on this account")
+                ?: unavailable("no individual Token Plan on this account")
         } catch (e: QwenCliUnavailable) {
             unavailable(e.message ?: "qwencloud CLI not installed")
         } catch (e: QwenCliAuth) {
@@ -73,11 +78,12 @@ class QwenTokenPlanProviderAdapter(
     companion object {
 
         /**
-         * Parses the CLI's `usage summary --format json` stdout into a
-         * WINDOW_CREDIT report from the `token_plan` branch. The shape is
-         * the official `UsageSummaryResponse`: { token_plan: {
-         * subscribed, totalCredits, remainingCredits, usedPct, resetDate }
-         * }. Returns null when no token plan is subscribed.
+         * Parses the CLI's `subscription status --format json` stdout into
+         * a WINDOW_CREDIT report from the `individual` branch. Shape (CLI
+         * 1.7.0, verified live): { individual: { status, name, period: {
+         * end }, tiers: [ { tier, windowType, usedPct, remainingPct,
+         * resetAt } ], monthlyCredits: { usedPct, remainingPct, resetTime }
+         * } }. Returns null when no individual token plan is subscribed.
          */
         internal fun parseUsageSummary(
             stdout: String,
@@ -87,32 +93,33 @@ class QwenTokenPlanProviderAdapter(
         ): ProviderReport? {
             return try {
                 val root = SharedHttpClient.json.parseToJsonElement(stdout).jsonObject
-                val tokenPlan = root["token_plan"]?.let { it as? JsonObject } ?: return null
-                val subscribed = (tokenPlan["subscribed"] as? JsonPrimitive)?.let {
-                    it.content == "true" || it.content == "1"
-                } ?: true
-                if (!subscribed) return null
+                val individual = root["individual"]?.let { it as? JsonObject } ?: return null
+                val status = (individual["status"] as? JsonPrimitive)?.content
+                if (status != null && status != "active") return null
 
-                val total = (tokenPlan["totalCredits"] as? JsonPrimitive)?.doubleOrNull
-                val remaining = (tokenPlan["remainingCredits"] as? JsonPrimitive)?.doubleOrNull
-                val usedPct = (tokenPlan["usedPct"] as? JsonPrimitive)?.doubleOrNull
-                val resetMs = isoToEpochMs((tokenPlan["resetDate"] as? JsonPrimitive)?.content)
+                val tier = (individual["tiers"] as? JsonArray)
+                    ?.firstOrNull()?.let { it as? JsonObject }
+                val monthly = individual["monthlyCredits"]?.let { it as? JsonObject }
 
-                // Primary: credit counts. Fallback: usedPct alone.
-                val remainingPct: Int? = when {
-                    total != null && remaining != null && total > 0 ->
-                        (remaining / total * 100.0).roundToInt().coerceIn(0, 100)
-                    usedPct != null && usedPct >= 0 && usedPct <= 100 ->
-                        (100.0 - usedPct).roundToInt()
-                    else -> null
+                val usedPct = numberFrom(tier, "usedPct")
+                    ?: numberFrom(monthly, "usedPct")
+                val resetIso = stringFrom(tier, "resetAt")
+                    ?: stringFrom(monthly, "resetTime")
+                    ?: (individual["period"] as? JsonObject)?.let { stringFrom(it, "end") }
+                val resetMs = isoToEpochMs(resetIso)
+                val planName = stringFrom(individual, "name")
+
+                // remainingPct is the service's own figure when present;
+                // else derive from usedPct. Both 0..100.
+                val remainingPct: Int? = numberFrom(tier, "remainingPct")?.let {
+                    if (it < 0 || it > 100) null else it.roundToInt()
+                } ?: usedPct?.let {
+                    if (it < 0 || it > 100) null else (100.0 - it).roundToInt()
                 }
-                if (remainingPct == null) return unavailableReport(providerId, displayName, "no credit figures in usage data")
-
-                val raw = buildString {
-                    if (remaining != null && total != null && total > 0) {
-                        append("${remaining.roundToInt()}/${total.roundToInt()} credits")
-                    }
+                if (remainingPct == null) {
+                    return unavailableReport(providerId, displayName, "no credit figures in subscription data")
                 }
+
                 ProviderReport(
                     providerId = providerId,
                     displayName = displayName,
@@ -129,12 +136,20 @@ class QwenTokenPlanProviderAdapter(
                             windowHours = 30.0 * 24.0,
                         ),
                     ),
-                    rawDisplay = raw,
+                    rawDisplay = planName?.let { "$it plan" } ?: "",
                 )
             } catch (_: Exception) {
                 null
             }
         }
+
+        private fun numberFrom(obj: JsonObject?, key: String): Double? {
+            val v = obj?.get(key) ?: return null
+            return (v as? JsonPrimitive)?.doubleOrNull ?: (v as? JsonPrimitive)?.content?.toDoubleOrNull()
+        }
+
+        private fun stringFrom(obj: JsonObject?, key: String): String? =
+            (obj?.get(key) as? JsonPrimitive)?.content
 
         private fun unavailableReport(providerId: String, displayName: String, why: String) =
             ProviderReport(
