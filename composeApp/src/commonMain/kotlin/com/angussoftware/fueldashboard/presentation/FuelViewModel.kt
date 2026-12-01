@@ -1306,7 +1306,6 @@ class FuelViewModel(
             )
             ProviderKind.QWEN_TOKEN_PLAN -> QwenTokenPlanProviderAdapter(
                 providerId = config.id,
-                cookieHeader = resolvedKey,
                 customDisplayName = config.resolvedDisplayName(),
             )
             ProviderKind.OPENAI -> OpenAIProviderAdapter(

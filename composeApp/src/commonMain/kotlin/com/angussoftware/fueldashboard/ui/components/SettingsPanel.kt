@@ -1184,7 +1184,9 @@ internal fun ProviderConfigRow(
                 )
                 Spacer(Modifier.height(4.dp))
 
-                if (config.kind != ProviderKind.JUNIE && config.kind != ProviderKind.CODEX) {
+                if (config.kind != ProviderKind.JUNIE && config.kind != ProviderKind.CODEX &&
+                    config.kind != ProviderKind.QWEN_TOKEN_PLAN
+                ) {
                     // API key
                     OutlinedTextField(
                         value = localKey,
@@ -1198,7 +1200,6 @@ internal fun ProviderConfigRow(
                                         // Same wording as the add dialog: blank is
                                         // valid and means the local login.
                                         ProviderKind.CLAUDE_CODE -> "OAuth token (optional)"
-                                        ProviderKind.QWEN_TOKEN_PLAN -> "Console Cookie"
                                         else -> "API Key"
                                     },
                                 )
@@ -1467,7 +1468,6 @@ internal fun ProviderConfigRow(
                         // Both halves are the identity — say which is missing.
                         config.kind == ProviderKind.OPENAI_COMPATIBLE && config.apiKey.isNotBlank() ->
                             "Base URL required"
-                        config.kind == ProviderKind.QWEN_TOKEN_PLAN -> "Console Cookie required"
                         else -> "API key required"
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -1595,7 +1595,9 @@ private fun AddProviderDialog(
             // file, and because it does not expire on the timescale of a poll it
             // keeps an idle account's gauge alive. The label says optional so the
             // field cannot be mistaken for a required one.
-            if (selectedKind != ProviderKind.JUNIE && selectedKind != ProviderKind.CODEX) {
+            if (selectedKind != ProviderKind.JUNIE && selectedKind != ProviderKind.CODEX &&
+                selectedKind != ProviderKind.QWEN_TOKEN_PLAN
+            ) {
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
@@ -1623,11 +1625,13 @@ private fun AddProviderDialog(
                                                 "instead of a file, and a token that does not expire keeps an " +
                                                 "idle account's gauge alive."
                                         ProviderKind.QWEN_TOKEN_PLAN ->
-                                            "Token Plan credits need a browser session, not the API key. " +
-                                                "Log in to home.qwencloud.com, open DevTools → Network, pick any " +
-                                                "cs-data request, and copy the full Cookie header value here. " +
-                                                "The console session expires periodically — when it does the tile " +
-                                                "says so; re-copy. Desktop only."
+                                            "Token Plan credits are only visible to a QwenCloud account session " +
+                                                "(the sk-sp- API key cannot read them). This provider uses the " +
+                                                "official qwencloud CLI's login, which lives on this desktop and " +
+                                                "refreshes itself. One-time setup in a terminal: npm install -g " +
+                                                "@qwencloud/qwencloud-cli, then qwencloud login (open the URL it " +
+                                                "prints, approve, done). The gauge starts on the next poll. " +
+                                                "Desktop only."
                                         else -> "Stored locally, never shared."
                                     },
                                 )
@@ -1831,8 +1835,8 @@ private fun AddProviderDialog(
                         ProviderKind.JUNIE -> true
                         ProviderKind.CLAUDE_CODE -> true
                         ProviderKind.CODEX -> true
-                        // The cookie IS the identity — no URL field for this kind.
-                        ProviderKind.QWEN_TOKEN_PLAN -> apiKey.isNotBlank()
+                        // The CLI's local login is the credential — nothing to paste.
+                        ProviderKind.QWEN_TOKEN_PLAN -> true
                         else -> apiKey.isNotBlank()
                     },
                 ) {

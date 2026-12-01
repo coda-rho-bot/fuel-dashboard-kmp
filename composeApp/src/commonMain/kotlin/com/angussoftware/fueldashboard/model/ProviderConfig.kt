@@ -167,7 +167,7 @@ data class ProviderConfig(
         ProviderKind.JUNIE -> ""
         ProviderKind.CLAUDE_CODE -> serverUrl.ifBlank { "https://api.anthropic.com" }
         ProviderKind.CODEX -> serverUrl.ifBlank { "https://chatgpt.com" }
-        ProviderKind.QWEN_TOKEN_PLAN -> "https://cs-data.qwencloud.com"
+        ProviderKind.QWEN_TOKEN_PLAN -> ""
         ProviderKind.OPENAI_COMPATIBLE -> serverUrl
         ProviderKind.CONNECTED_API -> serverUrl.ifBlank { "http://127.0.0.1:8322" }
     }
@@ -183,7 +183,9 @@ data class ProviderConfig(
                 // set: the base URL IS the provider identity (no default
                 // exists to fall back on) and the key gates the probe.
                 apiKey.isNotBlank() && serverUrl.isNotBlank()
-            ProviderKind.QWEN_TOKEN_PLAN -> apiKey.isNotBlank()
+            // Authenticates with the qwencloud CLI's local login — there is
+            // no key to paste; the poll itself reports login state.
+            ProviderKind.QWEN_TOKEN_PLAN -> true
             ProviderKind.CONNECTED_API -> resolvedServerUrl().isNotBlank()
             ProviderKind.JUNIE -> true
             // Authenticates with the OAuth token Claude Code already stores
