@@ -1069,6 +1069,7 @@ internal fun ProviderConfigRow(
                         ProviderKind.JUNIE -> Icons.Default.Api
                         ProviderKind.CLAUDE_CODE -> Icons.Default.Cloud
                         ProviderKind.CODEX -> Icons.Default.Cloud
+                        ProviderKind.OPENAI_COMPATIBLE -> Icons.Default.Api
                         ProviderKind.CONNECTED_API -> Icons.Default.Hub
                     },
                     contentDescription = null,
@@ -1707,6 +1708,7 @@ private fun AddProviderDialog(
                 ProviderKind.XAI -> "https://api.x.ai"
                 ProviderKind.QWEN -> "https://dashscope.aliyuncs.com/api"
                 ProviderKind.TOGETHER -> "https://api.together.xyz"
+                ProviderKind.OPENAI_COMPATIBLE -> ""
                 ProviderKind.JUNIE -> ""
                 ProviderKind.CLAUDE_CODE -> "https://api.anthropic.com"
                 ProviderKind.CODEX -> "https://chatgpt.com"
@@ -1719,14 +1721,23 @@ private fun AddProviderDialog(
                 modifier = Modifier.fillMaxWidth(),
                 label = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (selectedKind == ProviderKind.CONNECTED_API) "Remote Dashboard URL" else "Server URL (override for self-hosted)")
+                        Text(
+                            when {
+                                selectedKind == ProviderKind.OPENAI_COMPATIBLE -> "Base URL (required — e.g. http://localhost:8000)"
+                                selectedKind == ProviderKind.CONNECTED_API -> "Remote Dashboard URL"
+                                else -> "Server URL (override for self-hosted)"
+                            }
+                        )
                         if (showHelp) {
                             Spacer(Modifier.width(4.dp))
                             HelpIcon(
-                                if (selectedKind == ProviderKind.CONNECTED_API) {
-                                    "Connects to another Agents Fuel instance to monitor its providers. Enter the server API key above if the remote dashboard has auth enabled."
-                                } else {
-                                    "Optional - only change for self-hosted endpoints."
+                                when {
+                                    selectedKind == ProviderKind.OPENAI_COMPATIBLE ->
+                                        "Any server speaking the OpenAI wire protocol (vLLM, Ollama's compat route, LiteLLM, llama.cpp). The adapter probes GET {base}/v1/models — health and (when the server sends them) rate-limit headers. No spend tracking."
+                                    selectedKind == ProviderKind.CONNECTED_API ->
+                                        "Connects to another Agents Fuel instance to monitor its providers. Enter the server API key above if the remote dashboard has auth enabled."
+                                    else ->
+                                        "Optional - only change for self-hosted endpoints."
                                 },
                             )
                         }
@@ -1798,6 +1809,8 @@ private fun AddProviderDialog(
                     },
                     enabled = when (selectedKind) {
                         ProviderKind.CONNECTED_API -> serverUrl.isNotBlank()
+                        // No default URL exists — both halves are the identity.
+                        ProviderKind.OPENAI_COMPATIBLE -> apiKey.isNotBlank() && serverUrl.isNotBlank()
                         ProviderKind.JUNIE -> true
                         ProviderKind.CLAUDE_CODE -> true
                         ProviderKind.CODEX -> true

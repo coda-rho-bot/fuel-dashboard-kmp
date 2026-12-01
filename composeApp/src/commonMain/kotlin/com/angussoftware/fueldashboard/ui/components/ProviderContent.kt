@@ -377,6 +377,8 @@ private class ProviderLink(val label: String, val url: String, val icon: ImageVe
 
 /** All useful console links per provider — usage, billing, limits, keys. */
 private fun providerLinks(kind: ProviderKind): List<ProviderLink> = when (kind) {
+    // No console to link to — the endpoint is wherever the user runs it.
+    ProviderKind.OPENAI_COMPATIBLE -> emptyList()
     ProviderKind.ZAI -> listOf(
         ProviderLink("Usage gauge", "https://z.ai/manage-apikey/coding-plan/personal/usage", Icons.Default.DataUsage),
         ProviderLink("Billing & credits", "https://z.ai/manage-apikey/billing", Icons.Default.CreditCard),

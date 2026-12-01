@@ -34,6 +34,7 @@ enum class ProviderKind(
     JUNIE("Junie", ProviderCategory.LLM_PROVIDER),
     CLAUDE_CODE("Claude Code (plan)", ProviderCategory.LLM_PROVIDER, desktopOnly = true),
     CODEX("Codex (ChatGPT plan)", ProviderCategory.LLM_PROVIDER, desktopOnly = true),
+    OPENAI_COMPATIBLE("OpenAI-compatible", ProviderCategory.LLM_PROVIDER),
     CONNECTED_API("Remote Dashboard", ProviderCategory.AGENT_BACKEND),
 }
 
@@ -165,6 +166,7 @@ data class ProviderConfig(
         ProviderKind.JUNIE -> ""
         ProviderKind.CLAUDE_CODE -> serverUrl.ifBlank { "https://api.anthropic.com" }
         ProviderKind.CODEX -> serverUrl.ifBlank { "https://chatgpt.com" }
+        ProviderKind.OPENAI_COMPATIBLE -> serverUrl
         ProviderKind.CONNECTED_API -> serverUrl.ifBlank { "http://127.0.0.1:8322" }
     }
 
@@ -174,6 +176,11 @@ data class ProviderConfig(
      */
     val isConfigured: Boolean
         get() = when (kind) {
+            ProviderKind.OPENAI_COMPATIBLE ->
+                // A compatible endpoint is only real once both halves are
+                // set: the base URL IS the provider identity (no default
+                // exists to fall back on) and the key gates the probe.
+                apiKey.isNotBlank() && serverUrl.isNotBlank()
             ProviderKind.CONNECTED_API -> resolvedServerUrl().isNotBlank()
             ProviderKind.JUNIE -> true
             // Authenticates with the OAuth token Claude Code already stores

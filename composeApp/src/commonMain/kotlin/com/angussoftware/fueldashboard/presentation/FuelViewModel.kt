@@ -49,6 +49,7 @@ import com.angussoftware.fueldashboard.network.QwenProviderAdapter
 import com.angussoftware.fueldashboard.network.TogetherProviderAdapter
 import com.angussoftware.fueldashboard.network.XaiProviderAdapter
 import com.angussoftware.fueldashboard.network.OpenAIProviderAdapter
+import com.angussoftware.fueldashboard.network.OpenAiCompatibleProviderAdapter
 import com.angussoftware.fueldashboard.network.ZaiProviderAdapter
 import com.angussoftware.fueldashboard.settings.AgentSettingsStore
 import com.angussoftware.fueldashboard.settings.FuelSettingsStore
@@ -1291,6 +1292,12 @@ class FuelViewModel(
                 customDisplayName = config.resolvedDisplayName(),
             )
             ProviderKind.LETTA_CLOUD -> LettaCloudProviderAdapter(
+                providerId = config.id,
+                apiKey = resolvedKey,
+                baseUrl = config.resolvedServerUrl(),
+                customDisplayName = config.resolvedDisplayName(),
+            )
+            ProviderKind.OPENAI_COMPATIBLE -> OpenAiCompatibleProviderAdapter(
                 providerId = config.id,
                 apiKey = resolvedKey,
                 baseUrl = config.resolvedServerUrl(),
