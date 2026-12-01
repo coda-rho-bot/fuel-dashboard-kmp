@@ -1457,10 +1457,12 @@ internal fun ProviderConfigRow(
                 }
             } else if (!config.isConfigured) {
                 Text(
-                    text = if (config.kind == ProviderKind.CONNECTED_API) {
-                        "Server URL required"
-                    } else {
-                        "API key required"
+                    text = when {
+                        config.kind == ProviderKind.CONNECTED_API -> "Server URL required"
+                        // Both halves are the identity — say which is missing.
+                        config.kind == ProviderKind.OPENAI_COMPATIBLE && config.apiKey.isNotBlank() ->
+                            "Base URL required"
+                        else -> "API key required"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
@@ -1733,7 +1735,7 @@ private fun AddProviderDialog(
                             HelpIcon(
                                 when {
                                     selectedKind == ProviderKind.OPENAI_COMPATIBLE ->
-                                        "Any server speaking the OpenAI wire protocol (vLLM, Ollama's compat route, LiteLLM, llama.cpp). The adapter probes GET {base}/v1/models — health and (when the server sends them) rate-limit headers. No spend tracking."
+                                        "Any server speaking the OpenAI wire protocol (vLLM, Ollama's compat route, LiteLLM, llama.cpp). The adapter probes GET {base}/v1/models — health and (when the server sends them) rate-limit headers. No spend tracking. Mobile note: Android blocks cleartext http:// to LAN hosts — watch desktop/LAN servers from the desktop app, or expose them via HTTPS/tunnel (Remote Dashboard already does this)."
                                     selectedKind == ProviderKind.CONNECTED_API ->
                                         "Connects to another Agents Fuel instance to monitor its providers. Enter the server API key above if the remote dashboard has auth enabled."
                                     else ->

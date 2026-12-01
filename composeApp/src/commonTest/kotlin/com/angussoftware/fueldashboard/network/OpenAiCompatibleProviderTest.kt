@@ -108,6 +108,9 @@ class OpenAiCompatibleProviderTest {
         assertEquals("Requests/min", report.windows[0].name)
         assertEquals(25, report.windows[1].remainingPct) // 25000/100000
         assertEquals(now + 30_000L, report.resetsAt) // "30" parsed as 30s
+        // No rawDisplay duplication: the window rows render the numbers;
+        // the universal status line stays blank behind them.
+        assertEquals("", report.rawDisplay)
     }
 
     @Test
@@ -127,6 +130,61 @@ class OpenAiCompatibleProviderTest {
         assertTrue(report.available)
         assertEquals(1, report.windows.size)
         assertEquals(100, report.remainingPct)
+    }
+
+    @Test
+    fun negativeRemainingMeansUnknownNotEmpty() {
+        // OpenAI returns -1 ("unknown") on some tiers and LiteLLM forwards
+        // it verbatim. A -1 must NOT render as a fabricated 0% (empty-tank)
+        // gauge — the exact lie this kind exists to avoid.
+        val report = OpenAiCompatibleProviderAdapter.rateLimitReport(
+            providerId = "p1",
+            displayName = "LiteLLM",
+            headerLookup = { name ->
+                mapOf(
+                    "x-ratelimit-limit-requests" to "200",
+                    "x-ratelimit-remaining-requests" to "-1",
+                )[name]
+            },
+            nowMs = now,
+        )
+        // Requests window dropped (remaining unknown); nothing fake shown.
+        assertTrue(report.windows.isEmpty())
+        assertNull(report.remainingPct)
+        assertEquals("connected", report.rawDisplay)
+    }
+
+    @Test
+    fun negativeTokensRemainingMeansUnknown() {
+        val report = OpenAiCompatibleProviderAdapter.rateLimitReport(
+            providerId = "p1",
+            displayName = "LiteLLM",
+            headerLookup = { name ->
+                mapOf(
+                    "x-ratelimit-limit-tokens" to "100000",
+                    "x-ratelimit-remaining-tokens" to "-1",
+                    "x-ratelimit-limit-requests" to "200",
+                    "x-ratelimit-remaining-requests" to "50",
+                )[name]
+            },
+            nowMs = now,
+        )
+        // Tokens window dropped; Requests window survives with real data.
+        assertEquals(1, report.windows.size)
+        assertEquals("Requests/min", report.windows[0].name)
+        assertEquals(25, report.remainingPct)
+    }
+
+    @Test
+    fun baseUrlsNormalizeTrailingSlashAndV1() {
+        val n = OpenAiCompatibleProviderAdapter.Companion::normalizeBaseUrl
+        assertEquals("http://localhost:8000", n("http://localhost:8000"))
+        assertEquals("http://localhost:8000", n("http://localhost:8000/"))
+        assertEquals("http://localhost:8000", n("http://localhost:8000/v1"))
+        assertEquals("http://localhost:8000", n("http://localhost:8000/v1/"))
+        assertEquals("http://localhost:8000", n("  http://localhost:8000/v1  "))
+        // Double /v1 (server really mounted at /v1/v1): one layer only.
+        assertEquals("http://localhost:8000/v1", n("http://localhost:8000/v1/v1"))
     }
 
     // ── Reset parser ─────────────────────────────────────────────────

@@ -48,17 +48,24 @@ class OpenAiCompatibleProviderAdapter(
 
     override suspend fun poll(): ProviderReport {
         return try {
-            val response: HttpResponse = SharedHttpClient.client.get("$baseUrl$MODELS_PATH") {
+            val normalizedBase = normalizeBaseUrl(baseUrl)
+            val response: HttpResponse = SharedHttpClient.client.get("$normalizedBase$MODELS_PATH") {
                 header(HttpHeaders.Authorization, "Bearer $apiKey")
             }
 
             if (!response.status.isSuccess()) {
+                // Wrong key is the most common setup failure and it is not
+                // a network problem — say which one it is.
+                val why = when (response.status.value) {
+                    401, 403 -> "key rejected (HTTP ${response.status.value})"
+                    else -> "endpoint unreachable (HTTP ${response.status.value})"
+                }
                 return ProviderReport(
                     providerId = providerId,
                     displayName = displayName,
                     type = ProviderType.RATE_LIMIT,
                     available = false,
-                    rawDisplay = "endpoint unreachable (HTTP ${response.status.value})",
+                    rawDisplay = why,
                 )
             }
 
@@ -96,8 +103,12 @@ class OpenAiCompatibleProviderAdapter(
             headerLookup: (String) -> String?,
             nowMs: Long = epochMillis(),
         ): ProviderReport {
+            // -1 means "unknown" on some OpenAI tiers (documented in
+            // OpenAIProviderAdapter) and LiteLLM forwards it verbatim —
+            // a fabricated 0% (empty-tank) gauge is the exact lie this
+            // provider kind exists to avoid. Treat negatives as absent.
             val limitReq = headerLookup(HDR_LIMIT_REQUESTS)?.toIntOrNull()
-            val remainingReq = headerLookup(HDR_REMAINING_REQUESTS)?.toIntOrNull()
+            val remainingReq = headerLookup(HDR_REMAINING_REQUESTS)?.toIntOrNull()?.takeIf { it >= 0 }
             val resetReqMs = headerLookup(HDR_RESET_REQUESTS)
                 ?.let { parseResetSeconds(it) }
                 ?.let { nowMs + it * 1000L }
@@ -114,7 +125,7 @@ class OpenAiCompatibleProviderAdapter(
                     )
                 }
                 val limitTok = headerLookup(HDR_LIMIT_TOKENS)?.toLongOrNull()
-                val remainingTok = headerLookup(HDR_REMAINING_TOKENS)?.toLongOrNull()
+                val remainingTok = headerLookup(HDR_REMAINING_TOKENS)?.toLongOrNull()?.takeIf { it >= 0 }
                 if (limitTok != null && remainingTok != null && limitTok > 0) {
                     add(
                         ReportWindow(
@@ -136,10 +147,24 @@ class OpenAiCompatibleProviderAdapter(
                 resetsAt = windows.firstOrNull()?.resetsAt,
                 windowHours = 1.0 / 60.0,
                 windows = windows,
-                rawDisplay = if (windows.isEmpty()) "connected" else
-                    windows.joinToString(", ") { "${it.name}: ${it.remainingPct}%" },
+                // Empty when windows exist: the RATE_LIMIT branch already
+                // renders one row per window — a rawDisplay line here would
+                // repeat the same numbers underneath.
+                rawDisplay = if (windows.isEmpty()) "connected" else "",
             )
         }
+
+        /**
+         * Trailing "/" or "/v1" on a pasted base URL is the most common
+         * fat-finger for this kind's primary field, and raw concatenation
+         * turns it into a 404 that reads as a down server instead of a
+         * fixable URL. vLLM's own logs call the endpoint ".../v1", so
+         * users paste it exactly that way.
+         */
+        internal fun normalizeBaseUrl(url: String): String = url.trim()
+            .removeSuffix("/")
+            .removeSuffix("/v1")
+            .removeSuffix("/")
 
         internal fun parseResetSeconds(value: String): Long? {
             // OpenAI sends e.g. "1s" or "1m20s"; compatible servers vary.
