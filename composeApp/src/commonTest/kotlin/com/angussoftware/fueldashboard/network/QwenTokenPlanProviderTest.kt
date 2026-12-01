@@ -40,7 +40,7 @@ class QwenTokenPlanProviderTest {
         "tiers":[{"tier":"standard","usedPct":30.5,"resetAt":"2027-01-01T00:15:53Z"}]}}"""
         val report = QwenTokenPlanProviderAdapter.parseUsageSummary(body, now, "p1", "x")
         assertNotNull(report)
-        assertEquals(70, report.remainingPct) // 69.5 → banker's? roundToInt: 70 or 69 — 69.5 rounds to 70 in Kotlin
+        assertEquals(70, report.remainingPct) // roundToInt: 69.5 -> 70
     }
 
     @Test
