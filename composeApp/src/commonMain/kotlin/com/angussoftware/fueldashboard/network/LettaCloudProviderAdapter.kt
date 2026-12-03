@@ -159,9 +159,6 @@ class LettaCloudProviderAdapter(
         // by the API, so "percent of max" is uncomputable and misleading
         // (recurrentCredits is the remaining allowance, not the grant).
         // Prepaid-credit-pool pattern, same as DeepSeek.
-        val poolRemainingDollars = billing?.let { b ->
-            b.recurrentCredits?.let { pool -> (pool + (b.totalCredits ?: 0)).toDouble() / 1000.0 }
-        }
         // No gauges, no windows, no percentages — balance card only.
         // Bucket data is intentionally ignored: since the Dec 2026 API
         // change it reports "empty" regardless of actual credit state.
