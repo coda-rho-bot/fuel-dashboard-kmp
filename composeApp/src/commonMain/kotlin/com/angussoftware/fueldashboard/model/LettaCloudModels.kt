@@ -44,6 +44,8 @@ data class LettaBillingResponse(
     val quotaDetails: List<LettaQuotaDetail>? = null,
     @SerialName("totalCredits")
     val totalCredits: Int? = null,
+    @SerialName("recurrentCredits")
+    val recurrentCredits: Int? = null,
     @SerialName("billingTier")
     val billingTier: String? = null,
     @SerialName("subscriptionStatus")

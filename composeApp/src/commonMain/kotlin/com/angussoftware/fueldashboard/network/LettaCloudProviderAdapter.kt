@@ -113,6 +113,7 @@ class LettaCloudProviderAdapter(
                 totalCredits = billingResponse.totalCredits,
                 isLow = detail?.isLow,
                 billingPeriodEnd = billingResponse.billingPeriodEnd,
+                recurrentCredits = billingResponse.recurrentCredits,
             )
         } catch (e: Exception) {
             null
@@ -126,7 +127,24 @@ class LettaCloudProviderAdapter(
         val totalCredits: Int?,
         val isLow: Boolean?,
         val billingPeriodEnd: String?,
-    )
+        val recurrentCredits: Int? = null,
+    ) {
+        /**
+         * Remaining fraction (0.0-1.0) of the monthly credit pool, per the
+         * Dec 2026 credit model. Units are millidollars:
+         * recurrentCredits = allowance pool this period, totalCredits =
+         * purchased/pay-as-you-go balance (negative = overspend). UI
+         * cross-check (Dec 2): recurrent 14512 + total -19 = 14493 = the
+         * dashboard's "Total remaining $14.493".
+         */
+        val creditPoolRemainingPct: Double?
+            get() {
+                val pool = recurrentCredits ?: return null
+                if (pool <= 0) return null
+                return (((totalCredits ?: 0) + pool).toDouble() / pool)
+                    .coerceIn(0.0, 1.0)
+            }
+    }
 
     /**
      * Builds the ProviderReport from quota + billing data.
@@ -148,9 +166,15 @@ class LettaCloudProviderAdapter(
 
         val windows = mutableListOf<ReportWindow>()
 
-        // Exact percentage overrides categorical when available
+        // Exact percentage overrides categorical when available.
+        // Priority: (1) legacy quotaDetails percentUsed, (2) Dec 2026
+        // credit-pool model (recurrentCredits + totalCredits, millidollars),
+        // (3) categorical buckets — which since the Dec 2026 API change
+        // report "empty" regardless of actual credit state, so they are
+        // only trusted when no credit-pool data exists.
         val exactUsedPct = billing?.percentUsed
         val exactRemaining = exactUsedPct?.let { (100.0 - it).coerceIn(0.0, 100.0).roundToInt() }
+            ?: billing?.creditPoolRemainingPct?.let { (it * 100.0).roundToInt() }
 
         var unknownBuckets: List<String> = emptyList()
         if (lettaTier != null) {
@@ -218,7 +242,10 @@ class LettaCloudProviderAdapter(
             if (billing?.used != null && billing.limit != null) {
                 append(" credits:${billing.used}/${billing.limit}")
             }
-            if (billing?.totalCredits != null) {
+            if (billing?.recurrentCredits != null) {
+                val remaining = (billing.recurrentCredits + (billing.totalCredits ?: 0))
+                append(" remaining:$${"%.2f".format(remaining / 1000.0)} of $${"%.2f".format(billing.recurrentCredits / 1000.0)}")
+            } else if (billing?.totalCredits != null) {
                 append(" total:${billing.totalCredits}")
             }
             if (billing?.isLow == true) {
