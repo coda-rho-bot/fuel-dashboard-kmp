@@ -96,3 +96,22 @@ class LettaCreditPoolTest {
         assertTrue(report.rawDisplay.contains("remaining:$14.49 of $14.51"))
     }
 }
+
+    @Test
+    fun wireFormatRoundTripGuardsFieldNames() {
+        // UGLY-fence (Dec 2026 review): the pool model dies silently if
+        // Letta ever normalizes the wire to snake_case — fields deserialize
+        // to null, gauge falls to lying buckets. Pin the camelCase contract
+        // against the live-observed JSON shape.
+        val wire = """
+            {"billingTier":"pro","isCancelled":false,"billingPeriodStart":"2026-12-01T14:23:33.000Z","billingPeriodEnd":"2027-01-01T14:23:33.000Z","activeAgentsCount":6,"quotaPeriodEndInMs":0,"totalCredits":-19,"recurrentCredits":14512,"cloudSandboxesDisabled":true,"sandboxCreditsRequired":true,"sandboxCreditsExhausted":false,"subscriptionStatus":"active"}
+        """.trimIndent()
+        val parsed = com.angussoftware.fueldashboard.network.SharedHttpClient.json
+            .decodeFromString<com.angussoftware.fueldashboard.model.LettaBillingResponse>(wire)
+        assertEquals(-19, parsed.totalCredits)
+        assertEquals(14512, parsed.recurrentCredits)
+        assertEquals(
+            "2027-01-01T14:23:33.000Z",
+            parsed.billingPeriodEnd,
+        )
+    }
