@@ -15,7 +15,6 @@ import io.ktor.client.request.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.serialization.json.Json
-import kotlin.math.roundToInt
 
 /**
  * Polls the Letta Cloud quota and billing APIs.
@@ -49,7 +48,7 @@ class LettaCloudProviderAdapter(
 ) : ProviderAdapter {
 
     override val displayName: String = customDisplayName ?: "Letta Cloud"
-    override val providerType: ProviderType = ProviderType.WINDOW_CREDIT
+    override val providerType: ProviderType = ProviderType.SPEND_BUDGET
 
     private val json = SharedHttpClient.json
     private val client = SharedHttpClient.client
@@ -60,17 +59,6 @@ class LettaCloudProviderAdapter(
         private const val SHORT_WINDOW_HOURS = 4.0
         private const val DAILY_WINDOW_HOURS = 24.0
 
-        /**
-         * Official bucket mapping per Letta support (Ezra).
-         * empty=0%, low=25%, medium=50%, high=75%, full=100%
-         */
-        private val BUCKET_PCT = mapOf(
-            "empty" to 0,
-            "low" to 25,
-            "medium" to 50,
-            "high" to 75,
-            "full" to 100,
-        )
     }
 
     override suspend fun poll(): ProviderReport {
@@ -166,93 +154,31 @@ class LettaCloudProviderAdapter(
 
         val windows = mutableListOf<ReportWindow>()
 
-        // Exact percentage overrides categorical when available.
-        // Priority: (1) legacy quotaDetails percentUsed, (2) Dec 2026
-        // credit-pool model (recurrentCredits + totalCredits, millidollars),
-        // (3) categorical buckets — which since the Dec 2026 API change
-        // report "empty" regardless of actual credit state, so they are
-        // only trusted when no credit-pool data exists.
-        val exactUsedPct = billing?.percentUsed
-        val exactRemaining = exactUsedPct?.let { (100.0 - it).coerceIn(0.0, 100.0).roundToInt() }
-            ?: billing?.creditPoolRemainingPct?.let { (it * 100.0).roundToInt() }
-
-        var unknownBuckets: List<String> = emptyList()
-        if (lettaTier != null) {
-            val shortBucket = lettaTier.bucket ?: "unknown"
-            val dailyBucket = lettaTier.dailyBucket ?: "unknown"
-
-            val shortPct = exactRemaining ?: bucketToPct(shortBucket)
-            val dailyPct = exactRemaining ?: bucketToPct(dailyBucket)
-
-            // Flag unmapped bucket names so "unknown" is visible, not silent
-            unknownBuckets = listOf(shortBucket, dailyBucket)
-                .filter { exactRemaining == null && BUCKET_PCT[it] == null }
-                .distinct()
-
-            // Short window (~4h)
-            if (windowEnd != null) {
-                windows.add(
-                    ReportWindow(
-                        name = "4h Quota Window",
-                        remainingPct = shortPct,
-                        resetsAt = windowEnd,
-                        windowHours = SHORT_WINDOW_HOURS,
-                    ),
-                )
-            }
-
-            // Daily window (~24h)
-            if (dailyWindowEnd != null) {
-                windows.add(
-                    ReportWindow(
-                        name = "Daily Quota Window",
-                        remainingPct = dailyPct,
-                        resetsAt = dailyWindowEnd,
-                        windowHours = DAILY_WINDOW_HOURS,
-                    ),
-                )
-            }
-
-            // Fallback: no window ends available — use the more pessimistic bucket
-            if (windows.isEmpty()) {
-                val worstPct = listOfNotNull(shortPct, dailyPct).minOrNull()
-                windows.add(
-                    ReportWindow(
-                        name = "Quota",
-                        remainingPct = worstPct,
-                        resetsAt = null,
-                        windowHours = 0.0,
-                    ),
-                )
-            }
+        // Dec 2 2026, Harry: Letta renders as a CREDIT BALANCE only —
+        // no gauges, no percentages. The monthly grant size is not exposed
+        // by the API, so "percent of max" is uncomputable and misleading
+        // (recurrentCredits is the remaining allowance, not the grant).
+        // Prepaid-credit-pool pattern, same as DeepSeek.
+        val poolRemainingDollars = billing?.let { b ->
+            b.recurrentCredits?.let { pool -> (pool + (b.totalCredits ?: 0)).toDouble() / 1000.0 }
         }
-
-        // Overall remaining: worst across windows, or exact if available
-        val overallRemaining = exactRemaining
-            ?: windows.mapNotNull { it.remainingPct }.minOrNull()
+        // No gauges, no windows, no percentages — balance card only.
+        // Bucket data is intentionally ignored: since the Dec 2026 API
+        // change it reports "empty" regardless of actual credit state.
+        val remainingMilli = billing?.let { b ->
+            b.recurrentCredits?.let { (it + (b.totalCredits ?: 0)).coerceAtLeast(0) }
+        }
+        val creditsResetAt = billing?.billingPeriodEnd?.let { parseIsoToEpochMs(it) }
 
         val rawDisplay = buildString {
             append("lettaTier:")
             append(lettaTier?.bucket ?: "?")
             append("/")
             append(lettaTier?.dailyBucket ?: "?")
-            if (exactUsedPct != null) {
-                append(" used:${exactUsedPct.roundToInt()}%")
-            }
-            if (billing?.used != null && billing.limit != null) {
-                append(" credits:${billing.used}/${billing.limit}")
-            }
-            if (billing?.recurrentCredits != null) {
-                val remaining = (billing.recurrentCredits + (billing.totalCredits ?: 0))
-                append(" remaining:$${"%.2f".format(remaining / 1000.0)} of $${"%.2f".format(billing.recurrentCredits / 1000.0)}")
-            } else if (billing?.totalCredits != null) {
-                append(" total:${billing.totalCredits}")
-            }
-            if (billing?.isLow == true) {
-                append(" LOW")
-            }
-            if (unknownBuckets.isNotEmpty()) {
-                append(" unknown-bucket:${unknownBuckets.joinToString(",")}")
+            if (remainingMilli != null) {
+                append(" remaining:$${"%.2f".format(remainingMilli / 1000.0)}")
+                append(" renews:")
+                append(billing?.billingPeriodEnd ?: "?")
             }
         }
 
@@ -260,27 +186,18 @@ class LettaCloudProviderAdapter(
             providerId = providerId,
             displayName = displayName,
             type = providerType,
-            remainingPct = overallRemaining,
-            resetsAt = windowEnd ?: dailyWindowEnd,
-            windowHours = SHORT_WINDOW_HOURS,
+            remainingPct = null,
+            resetsAt = creditsResetAt,
+            windowHours = 0.0,
             available = true,
-            windows = windows,
+            windows = emptyList(),
             rawDisplay = rawDisplay,
-            creditsUsed = billing?.used,
-            creditsLimit = billing?.limit,
-            creditsTotal = billing?.totalCredits,
-            creditsLow = billing?.isLow == true,
-            creditsResetAt = billing?.billingPeriodEnd?.let { parseIsoToEpochMs(it) },
+            isPrepaidCreditPool = true,
+            usedDollars = null,
+            limitDollars = remainingMilli?.let { it / 1000.0 },
+            creditsResetAt = creditsResetAt,
         )
     }
-
-    /**
-     * Maps a categorical bucket to remaining pct. Unknown bucket names
-     * (e.g. Letta introducing new tiers) return null — displayed as
-     * "unknown" — instead of a false 0%/CRITICAL.
-     */
-    private fun bucketToPct(bucket: String): Int? =
-        BUCKET_PCT[bucket]
 
     /**
      * Parses an ISO-8601 timestamp to epoch milliseconds.

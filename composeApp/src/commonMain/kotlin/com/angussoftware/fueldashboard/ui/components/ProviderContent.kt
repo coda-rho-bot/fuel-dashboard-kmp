@@ -52,6 +52,7 @@ import com.angussoftware.fueldashboard.model.ProviderReport
 import com.angussoftware.fueldashboard.model.ProviderType
 import com.angussoftware.fueldashboard.util.formatRoot
 import com.angussoftware.fueldashboard.model.ReportWindow
+import kotlinx.datetime.toLocalDateTime
 import com.angussoftware.fueldashboard.util.epochMillis
 
 @Composable
@@ -336,7 +337,17 @@ private fun PrepaidCreditBalance(report: ProviderReport) {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(containerColor).padding(12.dp),
     ) {
         Text(formatRoot("$%.2f", balance), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = contentColor)
-        Text("prepaid credit remaining", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = subColor)
+        Text("credit balance", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = subColor)
+        report.creditsResetAt?.let { resetAt ->
+            Spacer(Modifier.height(4.dp))
+            val d = kotlinx.datetime.Instant.fromEpochMilliseconds(resetAt)
+                .toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()).date
+            Text(
+                "renews $d",
+                style = MaterialTheme.typography.bodySmall,
+                color = subColor,
+            )
+        }
     }
 }
 

@@ -487,20 +487,18 @@ class AdapterFixtureTest {
 
         assertEquals("letta-test", report.providerId)
         assertEquals("Letta Cloud", report.displayName)
-        assertEquals(ProviderType.WINDOW_CREDIT, report.type)
-        // overall = min(medium=50%, high=75%) = 50%
-        assertEquals(50, report.remainingPct)
+        assertEquals(ProviderType.SPEND_BUDGET, report.type)
         assertTrue(report.available)
-
-        assertEquals(2, report.windows.size)
-        assertEquals("4h Quota Window", report.windows[0].name)
-        assertEquals(50, report.windows[0].remainingPct) // medium = 50%
-        assertEquals("Daily Quota Window", report.windows[1].name)
-        assertEquals(75, report.windows[1].remainingPct) // high = 75%
+        // Balance-card era: buckets produce nothing renderable
+        assertNull(report.remainingPct)
+        assertTrue(report.windows.isEmpty())
     }
 
     @Test
-    fun lettaCloud_exactPercentageOverridesBuckets() {
+    fun lettaCloud_poolBalanceOverridesLegacyFields() {
+        // Dec 2 ruling: balance card only. Legacy quotaDetails fields
+        // (percentUsed/used/limit) are ignored — the millidollar pool is
+        // the source of truth when present.
         val adapter = LettaCloudProviderAdapter("letta-test", "fake-key")
         val quota = LettaQuotaResponse(
             lettaTier = LettaTierInfo(bucket = "high", dailyBucket = "full"),
@@ -514,21 +512,21 @@ class AdapterFixtureTest {
             totalCredits = 1200,
             isLow = false,
             billingPeriodEnd = "2026-09-01T00:00:00Z",
+            recurrentCredits = 14512,
         )
         val report = adapter.buildReport(quota, billing)
 
-        // exactRemaining = 100 - 60 = 40, overrides buckets
-        assertEquals(40, report.remainingPct)
-        assertEquals(40, report.windows[0].remainingPct)
-        assertEquals(40, report.windows[1].remainingPct)
-        assertEquals(600, report.creditsUsed)
-        assertEquals(1000, report.creditsLimit)
-        assertEquals(1200, report.creditsTotal)
+        // (14512 + 1200) / 1000 = $15.71 balance; no gauges, no percent
+        assertEquals(15.712, report.limitDollars!!, 0.001)
+        assertNull(report.remainingPct)
+        assertTrue(report.windows.isEmpty())
+        assertTrue(report.isPrepaidCreditPool)
         assertFalse(report.creditsLow)
     }
 
     @Test
-    fun lettaCloud_emptyBucket_zeroRemaining() {
+    fun lettaCloud_emptyBucket_stillNoGauge() {
+        // "empty" buckets no longer produce a 0% gauge — no gauges at all.
         val adapter = LettaCloudProviderAdapter("letta-test", "fake-key")
         val quota = LettaQuotaResponse(
             lettaTier = LettaTierInfo(bucket = "empty", dailyBucket = "empty"),
@@ -537,11 +535,14 @@ class AdapterFixtureTest {
         )
         val report = adapter.buildReport(quota, billing = null)
 
-        assertEquals(0, report.remainingPct)
+        assertNull(report.remainingPct)
+        assertTrue(report.windows.isEmpty())
     }
 
     @Test
-    fun lettaCloud_lowFlagSet() {
+    fun lettaCloud_lowFlagNoLongerDrivesDisplay() {
+        // Balance card era: the legacy isLow flag doesn't fabricate state —
+        // the LOW badge came from quotaDetails which the API no longer sends.
         val adapter = LettaCloudProviderAdapter("letta-test", "fake-key")
         val quota = LettaQuotaResponse(
             lettaTier = LettaTierInfo(bucket = "medium", dailyBucket = "medium"),
@@ -558,14 +559,16 @@ class AdapterFixtureTest {
         )
         val report = adapter.buildReport(quota, billing)
 
-        assertTrue(report.creditsLow)
-        assertTrue(report.rawDisplay.contains("LOW"))
+        // No balance computable (no pool data) → null dollars, still no gauge
+        assertNull(report.limitDollars)
+        assertNull(report.remainingPct)
+        assertTrue(report.windows.isEmpty())
     }
 
     @Test
-    fun lettaCloud_unknownBucketIsNullAndFlagged_notZero() {
-        // A bucket name Letta introduces that we don't map must NOT read as
-        // 0%/exhausted (false CRITICAL) — null + visible flag instead.
+    fun lettaCloud_unknownBucketIgnored_notRendered() {
+        // Buckets are decorative context in rawDisplay only — unknown names
+        // can never resurrect a gauge (Dec 2 ruling: balance card only).
         val adapter = LettaCloudProviderAdapter("letta-test", "fake-key")
         val quota = LettaQuotaResponse(
             lettaTier = LettaTierInfo(bucket = "ultra", dailyBucket = "medium"),
@@ -574,16 +577,16 @@ class AdapterFixtureTest {
         )
         val report = adapter.buildReport(quota, billing = null)
 
-        assertNull(report.windows.first { it.name == "4h Quota Window" }.remainingPct)
-        assertEquals(50, report.windows.first { it.name == "Daily Quota Window" }.remainingPct)
-        // Overall = min of known values only — unknown contributes nothing
-        assertEquals(50, report.remainingPct)
-        assertTrue(report.rawDisplay.contains("unknown-bucket:ultra"), report.rawDisplay)
+        assertTrue(report.windows.isEmpty())
+        assertNull(report.remainingPct)
+        assertTrue(report.rawDisplay.contains("lettaTier:ultra/medium"), report.rawDisplay)
     }
 
     @Test
-    fun lettaCloud_exactPercentageOverridesUnknownBucket() {
-        // Billing exactness wins over an unmapped bucket — no flag needed.
+    fun lettaCloud_legacyPercentFieldIgnored() {
+        // Even the legacy quotaDetails percentUsed no longer drives a gauge —
+        // without pool data there is no balance, and without balance there is
+        // nothing to render.
         val adapter = LettaCloudProviderAdapter("letta-test", "fake-key")
         val quota = LettaQuotaResponse(
             lettaTier = LettaTierInfo(bucket = "ultra", dailyBucket = "ultra"),
@@ -600,8 +603,9 @@ class AdapterFixtureTest {
         )
         val report = adapter.buildReport(quota, billing)
 
-        assertEquals(60, report.remainingPct)
-        assertFalse(report.rawDisplay.contains("unknown-bucket"), report.rawDisplay)
+        assertNull(report.remainingPct)
+        assertTrue(report.windows.isEmpty())
+        assertNull(report.limitDollars)
     }
 
     @Test
