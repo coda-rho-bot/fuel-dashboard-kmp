@@ -66,11 +66,18 @@ internal actual suspend fun runQwenUsageSummary(): String = withContext(Dispatch
 
 /** One spelling of the auth marker, both check sites (UGLY fix). */
 internal const val AUTH_MARKER = "\"AUTH_REQUIRED\""
+internal const val EXPIRY_MARKER = "\"TOKEN_EXPIRED\""
 
 /** A non-zero exit with no recognized auth marker is a CLI/infra problem. */
 internal fun classifyCliFailure(stdout: String, stderr: String): Exception =
-    if (stdout.contains(AUTH_MARKER) || stderr.contains(AUTH_MARKER)) {
-        QwenCliAuth("not logged in — run: qwencloud login")
+    if (stdout.contains(AUTH_MARKER) || stderr.contains(AUTH_MARKER) ||
+        stdout.contains(EXPIRY_MARKER) || stderr.contains(EXPIRY_MARKER)
+    ) {
+        // TOKEN_EXPIRED (observed live Dec 3: 2-day access token, refresh
+        // did not fire) has the same remedy as not-logged-in: re-run the
+        // device-flow login. Without this it landed as a generic
+        // QwenCliUnavailable and the tile showed the useless empty-state.
+        QwenCliAuth("token expired — run: qwencloud login")
     } else {
         val line = stderr.lineSequence().firstOrNull { it.isNotBlank() }
             ?: stdout.lineSequence().firstOrNull { it.isNotBlank() }

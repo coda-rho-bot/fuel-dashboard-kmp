@@ -260,6 +260,15 @@ fun ProviderContent(
                     }
                 } else if (report.remainingPct != null) {
                     FuelBar(report.remainingPct, label = "Overall", showHelp = showHelp)
+                } else if (!report.available && report.rawDisplay.isNotBlank()) {
+                    // Unavailable with a stated reason (auth needed, CLI
+                    // missing, poll failed) — show the reason, not the
+                    // generic empty-state that reads as "unlimited".
+                    Text(
+                        report.rawDisplay,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 } else {
                     Text("No usage data (unlimited or static)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
