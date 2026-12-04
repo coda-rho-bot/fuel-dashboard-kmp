@@ -68,6 +68,22 @@ internal actual suspend fun runQwenUsageSummary(): String = withContext(Dispatch
 internal const val AUTH_MARKER = "\"AUTH_REQUIRED\""
 internal const val EXPIRY_MARKER = "\"TOKEN_EXPIRED\""
 
+/**
+ * Extracts the "message" field value from a single-line CLI error JSON
+ * (bounded scan, no eval): returns the text between "message":" and the
+ * closing quote. Null when absent — caller supplies the fallback.
+ */
+internal fun String.extractJsonMessage(): String? {
+    val key = "\"message\""
+    val i = indexOf(key)
+    if (i < 0) return null
+    val start = indexOf('"', i + key.length) + 1
+    if (start <= i + key.length) return null
+    val end = indexOf('"', start)
+    if (end < 0) return null
+    return substring(start, end).take(120).ifBlank { null }
+}
+
 /** A non-zero exit with no recognized auth marker is a CLI/infra problem. */
 internal fun classifyCliFailure(stdout: String, stderr: String): Exception =
     if (stdout.contains(AUTH_MARKER) || stderr.contains(AUTH_MARKER) ||
@@ -77,7 +93,13 @@ internal fun classifyCliFailure(stdout: String, stderr: String): Exception =
         // did not fire) has the same remedy as not-logged-in: re-run the
         // device-flow login. Without this it landed as a generic
         // QwenCliUnavailable and the tile showed the useless empty-state.
-        QwenCliAuth("token expired — run: qwencloud login")
+        // The CLI's own message carries the precise remedy — prefer it
+        // over the synthesized fallback (Uncia rider, Dec 3).
+        val cliLine = stdout.lineSequence().firstOrNull { AUTH_MARKER in it || EXPIRY_MARKER in it }
+            ?.extractJsonMessage()
+            ?: stderr.lineSequence().firstOrNull { AUTH_MARKER in it || EXPIRY_MARKER in it }
+                ?.extractJsonMessage()
+        QwenCliAuth(cliLine ?: "not logged in — run: qwencloud login")
     } else {
         val line = stderr.lineSequence().firstOrNull { it.isNotBlank() }
             ?: stdout.lineSequence().firstOrNull { it.isNotBlank() }

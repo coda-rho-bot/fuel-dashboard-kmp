@@ -1,6 +1,7 @@
 package com.angussoftware.fueldashboard.network
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -31,6 +32,16 @@ class QwenTokenExpiryTest {
         val stdout = """{"error":{"code":"AUTH_REQUIRED","message":"not logged in"}}"""
         val e = classifyCliFailure(stdout, "")
         assertTrue(e is QwenCliAuth)
+    }
+
+    @Test
+    fun cliOriginalMessagePassesThrough() {
+        // Uncia rider Dec 3: the tile should show the CLI's own wording
+        // ("Token expired. Run: qwencloud login"), not the synthesized one.
+        val stdout = """{"error":{"code":"TOKEN_EXPIRED","message":"Token expired. Run: qwencloud login","exit_code":2}}"""
+        val e = classifyCliFailure(stdout, "")
+        assertTrue(e is QwenCliAuth)
+        assertEquals("Token expired. Run: qwencloud login", e.message)
     }
 
     @Test
