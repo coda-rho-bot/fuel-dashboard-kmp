@@ -44,7 +44,8 @@ import kotlin.math.roundToInt
 class QwenTokenPlanProviderAdapter(
     override val providerId: String,
     private val customDisplayName: String? = null,
-) : ProviderAdapter {
+) : ProviderAdapter,
+    com.angussoftware.fueldashboard.model.Reauthorizable {
 
     override val displayName: String
         get() = customDisplayName?.takeIf { it.isNotBlank() } ?: "Qwen Token Plan"
@@ -52,7 +53,20 @@ class QwenTokenPlanProviderAdapter(
     override val providerType: ProviderType = ProviderType.WINDOW_CREDIT
 
     override suspend fun poll(): ProviderReport {
-        return try {
+        // Session awareness: one cheap `auth status`. When the sign-in is
+        // about to lapse the gauge is still read (the token is valid) and
+        // the tile offers the re-authorize button beside it — the gauge
+        // never goes dark early. When it has lapsed, the poll fails and the
+        // status replaces the reading. The app never opens a browser by
+        // itself — see reauthorize().
+        val notice = qwenSessionStatus()
+        // Lapsed: the usage read is certain to fail (the token is gone),
+        // so it is not attempted — on a resident dashboard that would be
+        // thousands of guaranteed-failure forks a day per lapsed install.
+        // The cheap `auth status` above still runs each tick, which is how
+        // an external `qwencloud login` is noticed.
+        if (notice?.lapsed == true) return unavailable(notice.status).withSessionStatus(notice.status)
+        val reading = try {
             val stdout = runQwenUsageSummary()
             parseUsageSummary(stdout, nowMs = epochMillis(), providerId = providerId, displayName = displayName)
                 ?: unavailable("no individual Token Plan on this account")
@@ -63,7 +77,14 @@ class QwenTokenPlanProviderAdapter(
         } catch (e: Exception) {
             unavailable("error: ${(e.message ?: "poll failed").take(80)}")
         }
+        return reading.withSessionStatus(notice?.status)
     }
+
+    /**
+     * Runs the device-flow login the user asked for (browser included —
+     * that is the point of the click). Null on success; failure text otherwise.
+     */
+    override suspend fun reauthorize(): String? = reauthorizeQwenSession()
 
     override fun close() = Unit
 
@@ -181,3 +202,25 @@ class QwenCliAuth(message: String) : Exception(message)
  * [QwenCliUnavailable] (desktop-only provider kind).
  */
 internal expect suspend fun runQwenUsageSummary(): String
+
+/**
+ * Folds the session status into one reading.
+ *
+ * - healthy (null): the reading unchanged.
+ * - status set, reading live (the sign-in expires soon): keep the gauge,
+ *   mark re-auth so the tile offers the button beside it, and append the
+ *   status to the raw line.
+ * - status set, reading unavailable (the sign-in lapsed): the session
+ *   status is the more precise reason — it replaces the reading's.
+ */
+internal fun ProviderReport.withSessionStatus(status: String?): ProviderReport {
+    if (status == null) return this
+    return if (available) {
+        copy(
+            reauthRequired = true,
+            rawDisplay = if (rawDisplay.isBlank()) status else "$rawDisplay · $status",
+        )
+    } else {
+        copy(reauthRequired = true, rawDisplay = status)
+    }
+}

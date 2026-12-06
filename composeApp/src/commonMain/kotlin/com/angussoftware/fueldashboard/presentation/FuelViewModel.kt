@@ -341,6 +341,10 @@ data class DashboardState(
      * real evidence the login worked.
      */
     val loginResults: Map<String, ClaudeLoginLaunch> = emptyMap(),
+    /** Providers whose re-authorize click is in flight (browser waiting for approval). */
+    val reauthorizingProviderIds: Set<String> = emptySet(),
+    /** Outcome of the last re-authorize click per provider ("Session renewed" or the failure). */
+    val reauthResults: Map<String, String> = emptyMap(),
     val fuelProjection: FuelProjection? = null,
     val modelDrainRates: List<ModelDrainRateDisplay> = emptyList(),
     val fuelHistory: List<Double> = emptyList(),
@@ -759,6 +763,63 @@ class FuelViewModel(
     fun setCombinedPlanGauge(combined: Boolean) {
         saveStringSetting(FuelSettingsKeys.COMBINED_PLAN_GAUGE, combined.toString())
         _state.update { it.copy(combinedPlanGauge = combined) }
+    }
+
+    /**
+     * Runs a provider's account re-authorization — only ever from the user's
+     * click. The flow opens the approval page in the browser (that is the
+     * point of the click) and waits for the approval. On success the
+     * provider is refreshed at once so the gauge returns without waiting
+     * for the next tick. Never throws: it is a button.
+     */
+    fun reauthorizeProvider(providerId: String) {
+        val adapter = adapters[providerId] ?: return
+        if (adapter !is com.angussoftware.fueldashboard.model.Reauthorizable) return
+        // One browser per account: a second click would race the first for
+        // the same credentials file.
+        if (providerId in _state.value.reauthorizingProviderIds) return
+
+        _state.update { it.copy(
+            reauthorizingProviderIds = it.reauthorizingProviderIds + providerId,
+            reauthResults = it.reauthResults - providerId,
+        ) }
+
+        scope.launch {
+            val outcome = runCatching { adapter.reauthorize() }
+                .getOrElse { e -> "re-authorize failed: ${e::class.simpleName} ${e.message.orEmpty()}".trim() }
+
+            onDecisionLogged?.invoke(
+                "reauthorize",
+                _state.value.settings.providers.firstOrNull { it.id == providerId }?.kind?.name ?: providerId,
+                providerId,
+                "action",
+                if (outcome == null) "ok" else "failed",
+                0.0,
+                0,
+                if (outcome == null) "session renewed" else outcome.take(160),
+            )
+
+            _state.update { it.copy(
+                reauthorizingProviderIds = it.reauthorizingProviderIds - providerId,
+                reauthResults = it.reauthResults + (providerId to (outcome ?: "Session renewed")),
+            ) }
+            if (outcome == null) {
+                // The person just watched the browser say success. The tile
+                // must agree at once — a direct poll of this one provider,
+                // not a full refresh pass queued behind the mutex (which
+                // left ~30s of "re-auth needed" after a successful login).
+                runCatching { adapter.poll() }.getOrNull()?.let { fresh ->
+                    _state.update {
+                        it.copy(
+                            providerReports = it.providerReports + (providerId to fresh),
+                            providerErrors = it.providerErrors - providerId,
+                            lastUpdated = epochMillis(),
+                        )
+                    }
+                }
+                refreshNow()
+            }
+        }
     }
 
     /** Runs Junie's chargeable balance command only after an explicit desktop user action. */
@@ -1483,6 +1544,20 @@ class FuelViewModel(
     ): Map<String, ClaudeLoginLaunch> = results.filterKeys { id -> reports[id]?.available != true }
 
     /**
+     * Keeps a provider's re-auth outcome only while its latest reading agrees
+     * with it: the line survives polls that did not mention the provider and
+     * polls that show it healthy, and is dropped by any poll that shows it
+     * unavailable or asking for re-auth again.
+     */
+    internal fun retainReauthResults(
+        results: Map<String, String>,
+        reports: Map<String, ProviderReport>,
+    ): Map<String, String> = results.filterKeys { id ->
+        val r = reports[id]
+        r == null || (r.available && !r.reauthRequired)
+    }
+
+    /**
      * One reading of every configured Claude account: each registry, their sum,
      * and which account (if any) is the one running.
      *
@@ -1890,6 +1965,7 @@ class FuelViewModel(
                     resetsAt = gauge.resetsAt,
                     windowHours = gauge.windowHours,
                     available = gauge.remainingPct != null,
+                    reauthRequired = gauge.reauthRequired,
                     windows = listOf(
                         ReportWindow(
                             name = gauge.name.ifBlank { config.resolvedDisplayName() },
@@ -1898,10 +1974,12 @@ class FuelViewModel(
                             windowHours = gauge.windowHours,
                         ),
                     ),
-                    rawDisplay = if (gauge.remainingPct != null) {
-                        "${gauge.remainingPct}% via Remote Dashboard"
-                    } else {
-                        "via Remote Dashboard"
+                    rawDisplay = when {
+                        gauge.remainingPct != null -> "${gauge.remainingPct}% via Remote Dashboard"
+                        // The desktop could not read this account and said why
+                        // (e.g. sign-in lapsed): show that, not a placeholder.
+                        gauge.status != null -> gauge.status
+                        else -> "via Remote Dashboard"
                     },
                 )
             }
@@ -2038,6 +2116,11 @@ class FuelViewModel(
             // that confirms the login took. A failed launch stays put too —
             // nothing about a poll makes "could not open a terminal" stale.
             loginResults = retainLoginResults(current.loginResults, reports),
+            // A re-auth outcome ("Session renewed") describes one moment. It
+            // is retired the moment the account's own reading contradicts it
+            // — unavailable, or again asking for re-auth — so the next expiry
+            // never shows last week's success under the button (Uncia, PR #199).
+            reauthResults = retainReauthResults(current.reauthResults, reports),
             providerErrors = errors,
             fuel = fuel,
             decisions = decisions,

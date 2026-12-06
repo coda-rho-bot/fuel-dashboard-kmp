@@ -1,5 +1,10 @@
 package com.angussoftware.fueldashboard.ui.components
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -94,6 +99,12 @@ fun ProviderContent(
     rateLimitedUntil: Long? = null,
     /** See [com.angussoftware.fueldashboard.presentation.DashboardState.combinedPlanGauge]. */
     combinedPlanGauge: Boolean = true,
+    /** Non-null only where the re-authorize flow can run (the desktop with its CLI). */
+    onReauthorize: (() -> Unit)? = null,
+    /** True while this provider's re-authorize click waits for the browser approval. */
+    isReauthorizing: Boolean = false,
+    /** Outcome of the last re-authorize click, or null when there has not been one. */
+    reauthResult: String? = null,
 ) {
     // Combined gauge is a CLAUDE_CODE-specific convention. Codex renders the
     // same two-window rows (5-hour + Weekly) every other WINDOW_CREDIT
@@ -260,10 +271,21 @@ fun ProviderContent(
                     }
                 } else if (report.remainingPct != null) {
                     FuelBar(report.remainingPct, label = "Overall", showHelp = showHelp)
+                } else if (report.reauthRequired) {
+                    // The one repair the app cannot do alone: a person
+                    // approving a page. Where the flow can run, that is a
+                    // button; everywhere else, a plain statement that it
+                    // is needed — never a browser opened unasked.
+                    ReauthorizeControl(
+                        status = report.rawDisplay,
+                        onReauthorize = onReauthorize,
+                        isReauthorizing = isReauthorizing,
+                        reauthResult = reauthResult,
+                    )
                 } else if (!report.available && report.rawDisplay.isNotBlank()) {
-                    // Unavailable with a stated reason (auth needed, CLI
-                    // missing, poll failed) — show the reason, not the
-                    // generic empty-state that reads as "unlimited".
+                    // Unavailable with a stated reason (CLI missing, poll
+                    // failed) — show the reason, not the generic
+                    // empty-state that reads as "unlimited".
                     Text(
                         report.rawDisplay,
                         style = MaterialTheme.typography.bodySmall,
@@ -271,6 +293,18 @@ fun ProviderContent(
                     )
                 } else {
                     Text("No usage data (unlimited or static)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // Sign-in about to lapse while the gauge is still live: keep
+                // the reading and offer the button beside it, so re-authing
+                // early costs no dark gauge.
+                if (report.reauthRequired && report.available) {
+                    Spacer(Modifier.height(8.dp))
+                    ReauthorizeControl(
+                        status = "Sign-in expires soon — re-authorize to keep this gauge live",
+                        onReauthorize = onReauthorize,
+                        isReauthorizing = isReauthorizing,
+                        reauthResult = reauthResult,
+                    )
                 }
                 if (report.creditsTotal != null && report.creditsTotal > 0) {
                     Spacer(Modifier.height(12.dp))
@@ -335,6 +369,66 @@ fun ProviderContent(
  * no spend-of-budget framing. Mirrors ProviderCreditBalance styling but is
  * dollar-denominated.
  */
+/**
+ * "Click to re-authorize" — shown only when the report says the account's
+ * sign-in lapsed and this surface can run the repair. The browser opens
+ * on the click and never before: an unasked-for tab is a worse experience
+ * than a stale gauge, and the tile already says what is wrong.
+ *
+ * Where [onReauthorize] is null (a phone mirroring the desktop) the same
+ * facts render as a status line, so the hub still reads "needs re-auth".
+ */
+@Composable
+private fun ReauthorizeControl(
+    status: String,
+    onReauthorize: (() -> Unit)?,
+    isReauthorizing: Boolean,
+    reauthResult: String?,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            status,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (onReauthorize != null) {
+            Spacer(Modifier.height(6.dp))
+            if (isReauthorizing) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Waiting for approval…", style = MaterialTheme.typography.labelSmall)
+                }
+            } else {
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    FilledTonalButton(
+                        onClick = onReauthorize,
+                        modifier = Modifier.heightIn(min = 28.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    ) {
+                        Text("Click to re-authorize", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            reauthResult?.let { result ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    result,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Re-authorize from the desktop dashboard",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 private fun PrepaidCreditBalance(report: ProviderReport) {
     val balance = report.limitDollars ?: 0.0

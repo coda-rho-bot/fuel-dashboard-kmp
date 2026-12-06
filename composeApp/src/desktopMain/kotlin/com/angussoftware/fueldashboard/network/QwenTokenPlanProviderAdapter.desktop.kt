@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
  * generic failure. Anything else non-zero is [QwenCliUnavailable].
  */
 internal actual suspend fun runQwenUsageSummary(): String = withContext(Dispatchers.IO) {
-    val resolved = resolveQwenCli() ?: throw QwenCliUnavailable(
+    val resolved = resolveQwenCliCached { resolveQwenCli() } ?: throw QwenCliUnavailable(
         "qwencloud CLI not found — npm install -g @qwencloud/qwencloud-cli"
     )
     // Command is built from a constant + a path discovered from fixed
@@ -60,6 +60,7 @@ internal actual suspend fun runQwenUsageSummary(): String = withContext(Dispatch
         stdout
     } catch (e: Exception) {
         runCatching { process.destroyForcibly() }
+        invalidateQwenCliCache() // a start failure invalidates what was cached
         throw e
     }
 }
@@ -137,3 +138,9 @@ internal fun resolveQwenCli(home: String = System.getProperty("user.home")): Fil
     }
     return roots.firstOrNull { it.canExecute() }
 }
+
+/** Desktop session status (see [QwenSessionRenewer]). */
+internal actual suspend fun qwenSessionStatus(): QwenSessionNotice? = QwenSessionRenewer.status()
+
+/** Desktop re-auth — only ever called from the user's click. */
+internal actual suspend fun reauthorizeQwenSession(): String? = QwenSessionRenewer.reauthorize()

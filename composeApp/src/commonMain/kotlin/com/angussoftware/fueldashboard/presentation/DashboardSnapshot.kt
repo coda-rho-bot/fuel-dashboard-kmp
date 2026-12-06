@@ -33,6 +33,11 @@ object DashboardSnapshot {
                     report?.remainingPct?.let { put("remaining_pct", it) }
                     report?.resetsAt?.let { put("resets_at", it) }
                     if (report != null && report.windowHours > 0) put("window_hours", report.windowHours)
+                    // An unreadable account says why, and whether only the
+                    // user can fix it — so a phone can show "needs re-auth"
+                    // instead of a silently empty tile.
+                    if (report != null && (report.reauthRequired || !report.available) && report.rawDisplay.isNotBlank()) put("status", report.rawDisplay)
+                    if (report?.reauthRequired == true) put("reauth_required", true)
                     error?.let { put("error", it) }
                 })
             }

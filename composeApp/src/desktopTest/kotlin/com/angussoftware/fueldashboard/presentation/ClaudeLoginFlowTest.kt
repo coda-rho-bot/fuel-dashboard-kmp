@@ -191,6 +191,38 @@ class ClaudeLoginFlowTest {
         }
     }
 
+    // --- how long the re-auth outcome lives (PR #199, Uncia rider) ---
+
+    private fun reauthReport(id: String, available: Boolean, reauth: Boolean = false) = ProviderReport(
+        providerId = id,
+        displayName = id,
+        type = ProviderType.WINDOW_CREDIT,
+        remainingPct = if (available) 50 else null,
+        available = available,
+        reauthRequired = reauth,
+    )
+
+    @Test
+    fun aStaleRenewedLineIsRetiredTheMomentTheAccountLapsesAgain() {
+        val vm = viewModel({ ClaudeLoginLaunch(true, "opened") })
+        try {
+            val results = mapOf("qwen" to "Session renewed")
+            // Healthy reading agrees with the line. Keep it.
+            assertEquals(results, vm.retainReauthResults(results, mapOf("qwen" to reauthReport("qwen", true))))
+            // Not polled this round. Keep it.
+            assertEquals(results, vm.retainReauthResults(results, emptyMap()))
+            // Another provider's reading is not evidence about this one.
+            assertEquals(results, vm.retainReauthResults(results, mapOf("zai-1" to reauthReport("zai-1", true))))
+            // The account lapsed again: last time's success must not sit under
+            // the button while the tile says re-auth is needed.
+            assertTrue(vm.retainReauthResults(results, mapOf("qwen" to reauthReport("qwen", false, reauth = true))).isEmpty())
+            // Any unavailable reading contradicts "renewed" too.
+            assertTrue(vm.retainReauthResults(results, mapOf("qwen" to reauthReport("qwen", false))).isEmpty())
+        } finally {
+            vm.close()
+        }
+    }
+
     @Test
     fun anotherProvidersReadingDoesNotRetireThisStatus() {
         val vm = viewModel({ ClaudeLoginLaunch(true, "opened") })

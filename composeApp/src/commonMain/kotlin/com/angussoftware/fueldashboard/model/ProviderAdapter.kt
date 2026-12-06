@@ -55,6 +55,12 @@ data class ProviderReport(
      * empty. Null when there is only one window to choose from.
      */
     val limitingWindow: String? = null,
+    /**
+     * True when this provider's account sign-in has lapsed and only the
+     * user can restore it (a browser approval). The dashboard shows a
+     * re-authorize button; surfaces without that ability show the status.
+     */
+    val reauthRequired: Boolean = false,
 )
 
 /**
@@ -99,4 +105,15 @@ interface ProviderAdapter {
 
     /** Releases HTTP client resources. */
     fun close()
+}
+
+
+/**
+ * A provider whose account sign-in can be restored by the user from inside
+ * the app. The UI offers a re-authorize button when the report says
+ * [ProviderReport.reauthRequired]; the click runs [reauthorize] and the
+ * result is surfaced by the caller. Null = success; otherwise the failure.
+ */
+interface Reauthorizable {
+    suspend fun reauthorize(): String?
 }

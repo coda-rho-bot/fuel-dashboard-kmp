@@ -7,6 +7,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -39,6 +40,10 @@ internal data class RemoteProviderGauge(
     val remainingPct: Int?,
     val resetsAt: Long?,
     val windowHours: Double,
+    /** Why the desktop could not read this account, when it said. */
+    val status: String? = null,
+    /** True when only the user can restore it (a browser approval on the desktop). */
+    val reauthRequired: Boolean = false,
 )
 
 internal object RemoteDashboardFetcher {
@@ -115,6 +120,8 @@ internal object RemoteDashboardFetcher {
                 remainingPct = o["remaining_pct"]?.jsonPrimitive?.intOrNull,
                 resetsAt = o["resets_at"]?.jsonPrimitive?.longOrNull,
                 windowHours = o["window_hours"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                status = o["status"]?.jsonPrimitive?.contentOrNull,
+                reauthRequired = o["reauth_required"]?.jsonPrimitive?.booleanOrNull == true,
             )
         }
     }

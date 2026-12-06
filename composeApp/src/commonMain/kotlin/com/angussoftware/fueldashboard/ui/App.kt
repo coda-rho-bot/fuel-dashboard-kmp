@@ -675,6 +675,21 @@ internal fun FuelColumnContent(
                                 null
                             },
                             loginStatus = state.loginResults[config.id],
+                            // The QwenCloud sign-in lapses every ~2 days
+                            // (no refresh grant exists) and only a person
+                            // can restore it. Offered where the CLI lives;
+                            // a phone mirroring this tile gets the status
+                            // line instead of a button.
+                            onReauthorize = if (
+                                com.angussoftware.fueldashboard.util.isDesktopPlatform &&
+                                config.kind == com.angussoftware.fueldashboard.model.ProviderKind.QWEN_TOKEN_PLAN
+                            ) {
+                                { viewModel.reauthorizeProvider(config.id) }
+                            } else {
+                                null
+                            },
+                            isReauthorizing = config.id in state.reauthorizingProviderIds,
+                            reauthResult = state.reauthResults[config.id],
                         )
                     }
                 }
@@ -740,6 +755,9 @@ private fun ProviderSection(
     onLogIn: (() -> Unit)? = null,
     loginStatus: com.angussoftware.fueldashboard.network.ClaudeLoginLaunch? = null,
     combinedPlanGauge: Boolean = true,
+    onReauthorize: (() -> Unit)? = null,
+    isReauthorizing: Boolean = false,
+    reauthResult: String? = null,
 ) {
     com.angussoftware.fueldashboard.ui.components.ProviderContent(
         config = config,
@@ -762,5 +780,8 @@ private fun ProviderSection(
         onLogIn = onLogIn,
         loginStatus = loginStatus,
         combinedPlanGauge = combinedPlanGauge,
+        onReauthorize = onReauthorize,
+        isReauthorizing = isReauthorizing,
+        reauthResult = reauthResult,
     )
 }
